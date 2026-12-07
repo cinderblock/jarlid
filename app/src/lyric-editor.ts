@@ -78,6 +78,9 @@ export interface Lyrics {
   /// What `synced` can't hold: word timings and line ends, line by line (see `lyricsfile` in
   /// Rust). Present when the record or the saved edit has any.
   timing?: TimedLine[] | null;
+  /// Set when the line times disagree with where the speech engine heard the same lines: the
+  /// record was timed to another cut of the song. The pane offers to retime it.
+  timingOff?: { compared: number; off: number; median: number } | null;
 }
 
 export interface EditorContext {
@@ -1032,7 +1035,11 @@ interface Retimed {
 /// Time every line and word from what the speech engine heard. The times already set are
 /// strong hints: kept where the singing roughly agrees, moved where it clearly doesn't. The
 /// result is an ordinary edit: undo takes it back, and nothing is saved until Save.
-async function autoTime() {
+///
+/// `fromScratch` drops the sung lines' times first, for a record timed to another cut of the
+/// song: hints that are all wrong would only hold the right times back. A blank line's time
+/// still goes in: it is kept only while it falls inside a gap the singing left.
+async function autoTime(fromScratch = false) {
   if (busy || stamping || !ctx) return;
   const before = JSON.stringify(lines);
   setBusy(true);
@@ -1041,7 +1048,7 @@ async function autoTime() {
     const r = await invoke<Retimed>("autosync_retime", {
       ...keyArgs(),
       duration: trackDuration(),
-      lines: lines.map((l) => ({ text: l.text, t: l.t })),
+      lines: lines.map((l) => ({ text: l.text, t: fromScratch && !isBlank(l) ? null : l.t })),
     });
     if (!ctx || !editing) return;
     if (JSON.stringify(lines) !== before || r.lines.length !== lines.length) {
@@ -1064,7 +1071,7 @@ async function autoTime() {
     const parts = [
       `Timed ${count("heard")} lines by ear`,
       count("placed") ? `${count("placed")} between their neighbours` : "",
-      `kept ${count("hint")} of your times`,
+      fromScratch ? "" : `kept ${count("hint")} of your times`,
       moved.length
         ? `moved ${moved.length} the singing put elsewhere (line ${moved.join(", ")})`
         : "",
@@ -1073,7 +1080,8 @@ async function autoTime() {
       r.sharpened !== null
         ? `Words sharpened by the aligner on ${r.sharpened} lines.`
         : `Words from the speech engine only (${r.unsharpenedWhy}).`;
-    setStatus(`${parts.join(", ")}. ${words} Check it, then save.`, "ok");
+    const why = fromScratch ? "LRCLIB's times were for another cut of the song. " : "";
+    setStatus(`${why}${parts.join(", ")}. ${words} Check it, then save.`, "ok");
   } catch (e) {
     setStatus(String(e), "err");
   } finally {
@@ -1082,6 +1090,10 @@ async function autoTime() {
 }
 
 autoTimeBtn.addEventListener("click", () => void autoTime());
+
+/// Retime every sung line from what was heard, ignoring the times the lines came with: the
+/// pane's "Retime" offer, for a record timed to another cut of the song.
+export const retimeFromScratch = () => autoTime(true);
 
 function checkLine(i: number) {
   const t = lines[i].t;

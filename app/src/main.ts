@@ -109,6 +109,7 @@ const lyricsEditBtn = $("lyrics-edit");
 const lyricsVersionsBtn = $("lyrics-versions");
 const lyricsFlagBtn = $("lyrics-flag");
 const lyricsPublishBtn = $<HTMLButtonElement>("lyrics-publish");
+const lyricsRetimeBtn = $<HTMLButtonElement>("lyrics-retime");
 
 const fmt = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0;
@@ -1844,7 +1845,34 @@ function refreshPublishChip() {
     !autoPublication();
   lyricsPublishBtn.disabled = publishing;
   lyricsPublishBtn.textContent = publishing ? "Publishing…" : "Looks right? Publish";
+  // The two chips come and go at the same moments: new lyrics, the editor or picker opening.
+  refreshRetimeChip();
 }
+
+/// Offered when LRCLIB's line times disagree with where the speech engine heard the lines:
+/// a record timed to another cut of the song (`timingOff`, from `fetch_lyrics`).
+function refreshRetimeChip() {
+  const off = lastLyrics?.timingOff;
+  lyricsRetimeBtn.hidden =
+    !off ||
+    lyricEditor.isEditing() ||
+    lyricPicker.isOpen() ||
+    // The pane can still hold the last track's lyrics while the new track's load.
+    `${lastMeta.title}|${lastMeta.artist}` !== currentKey;
+  if (off) lyricsRetimeBtn.textContent = `Off by ${Math.round(off.median)} s? Retime`;
+}
+
+// Opens the editor with every line retimed from what was heard, to check and save.
+lyricsRetimeBtn.addEventListener("click", () => {
+  if (!lastLyrics?.timingOff || lyricEditor.isEditing()) return;
+  lyricsEditBtn.click();
+  if (lyricEditor.isEditing()) void lyricEditor.retimeFromScratch();
+});
+attachTip(
+  lyricsRetimeBtn,
+  () =>
+    `${lastLyrics?.timingOff?.off ?? 0} of the lines the speech engine heard are sung well away from where LRCLIB times them, probably because the timings are for another version of the song. Retime opens the editor with every line timed by ear, for you to check and save.`
+);
 
 lyricsPublishBtn.addEventListener("click", async () => {
   const shown = lastLyrics;

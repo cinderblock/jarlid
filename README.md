@@ -74,6 +74,10 @@ anywhere in it.
   it times by ear follow your own stamping (how far ahead of the voice you tap). Words are
   sharpened by the forced aligner when it's on. The result is an ordinary edit, to check, undo
   or save.
+- **Off by N s? Retime** *(with auto-sync)*: shown beside LRCLIB's lyrics when their line
+  times disagree with where the speech engine heard the same lines, usually because they were
+  timed to another cut of the song (a remix, a sped-up cover, a radio edit). It opens the editor
+  with every line timed by ear, ignoring LRCLIB's times, for you to check and save.
 - **Lookalike letters**: some lyrics, LRCLIB's included, carry Cyrillic or Greek letters drawn
   like Latin ones (a Cyrillic `е` in "mе"), or invisible characters. They are made plain Latin
   wherever lyrics are read or saved, so the words match what is sung. Real Cyrillic and Greek

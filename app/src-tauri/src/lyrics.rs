@@ -66,6 +66,23 @@ pub struct Lyrics {
     /// edit timed in the editor's timeline; `None` when `synced` says it all. See `lyricsfile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<Vec<crate::lyricsfile::TimedLine>>,
+    /// Set when the line times disagree with where the speech engine heard the same lines: the
+    /// record was timed to another cut of the song. The pane offers to retime it. Output only,
+    /// like `stale`.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub timing_off: Option<TimingOff>,
+}
+
+/// How far off a record's line times are (see `autosync::retime::Disagreement`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TimingOff {
+    /// Sung lines whose words were heard.
+    pub compared: usize,
+    /// Of those, the ones more than a couple of seconds from their stamp.
+    pub off: usize,
+    /// The typical distance between stamp and singing, seconds.
+    pub median: f64,
 }
 
 /// What a reviewer needs to know about a draft, line by line (by index into its lines, blank
@@ -271,6 +288,18 @@ pub async fn fetch_lyrics(
             Some(Ok(draft)) => found.show_draft(draft),
             Some(Err(why)) => found.no_draft = Some(why),
             None => {}
+        }
+    }
+    // Line times from LRCLIB that the singing disagrees with: say so, so the pane can offer to
+    // retime them. Generated timings and the listener's own are never second-guessed here.
+    if !found.overridden && !found.auto && found.draft.is_none() {
+        if let Some(synced) = found.synced.as_deref() {
+            found.timing_off = crate::autosync::retime::timing_off(
+                &app,
+                &key,
+                synced,
+                duration.or(found.duration).unwrap_or_default(),
+            );
         }
     }
     // Lines timed but not their words: place the words, from the record's own Lyricsfile or
@@ -609,6 +638,7 @@ fn from_lrclib(v: &serde_json::Value, source: &str) -> Lyrics {
             .get("lyricsfile")
             .and_then(|x| x.as_str())
             .and_then(crate::lyricsfile::parse),
+        timing_off: None,
     }
 }
 

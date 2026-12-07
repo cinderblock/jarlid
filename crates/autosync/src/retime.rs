@@ -275,6 +275,52 @@ pub fn retime(lines: &[Hinted], heard: &[Heard], duration: f64, p: &Params) -> R
     }
 }
 
+/// Seconds a line's stamp may be from where its words were heard before it counts as off.
+pub const OFF_BY: f64 = 2.0;
+
+/// How far a record's line times are from where the heard words put the same lines: for a
+/// record timed to another cut of the song (a remix, a sped-up cover, a radio edit).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Disagreement {
+    /// Sung lines whose words were heard, compared with their stamps.
+    pub compared: usize,
+    /// Of those, the ones more than [`OFF_BY`] seconds from their stamp.
+    pub off: usize,
+    /// The median distance between stamp and heard start over the compared lines, seconds.
+    pub median: f64,
+}
+
+impl Disagreement {
+    /// Off enough to offer retiming: several lines, a good share of them, and the typical line
+    /// too. A stray chorus matched to the wrong copy moves one or two lines, not the median.
+    pub fn is_off(&self) -> bool {
+        self.compared >= 4 && self.off >= 3 && self.off * 3 >= self.compared && self.median > 1.0
+    }
+}
+
+/// Compare `lines`' own times (as hints) with where the heard words alone put each line.
+pub fn disagreement(lines: &[Hinted], heard: &[Heard], duration: f64, p: &Params) -> Disagreement {
+    let bare: Vec<Hinted> = lines
+        .iter()
+        .map(|l| Hinted {
+            text: l.text,
+            hint: None,
+        })
+        .collect();
+    let r = retime(&bare, heard, duration, p);
+    let mut d: Vec<f64> = lines
+        .iter()
+        .zip(&r.lines)
+        .filter(|(_, r)| r.how == How::Heard)
+        .filter_map(|(l, r)| Some((l.hint? - r.t?).abs()))
+        .collect();
+    Disagreement {
+        compared: d.len(),
+        off: d.iter().filter(|&&x| x > OFF_BY).count(),
+        median: align::median(&mut d).unwrap_or_default(),
+    }
+}
+
 /// The sung lines of a retime as [`crate::words`] spans: each from its start to the next timed
 /// line's (a pause included), the last to `last_end`. Returns each span's input line index.
 pub fn spans<'a>(
@@ -349,6 +395,30 @@ mod tests {
         "nough of being sweet",
         "make a mess of me",
     ];
+
+    /// A record timed to this recording agrees; one timed to another cut (sung 9 s later here)
+    /// doesn't; one line on the wrong chorus alone isn't enough to call the record off.
+    #[test]
+    fn a_record_for_another_cut_disagrees_with_what_was_heard() {
+        let (heard, at) = sing(&SONG, 10.0, 0.3, 0.4);
+        let p = Params::default();
+        let stamps = |f: &dyn Fn(usize, f64) -> f64| -> Vec<Option<f64>> {
+            at.iter().enumerate().map(|(i, &t)| Some(f(i, t))).collect()
+        };
+
+        let right = disagreement(&hinted(&SONG, &stamps(&|_, t| t - 0.1)), &heard, 60.0, &p);
+        assert_eq!(right.compared, SONG.len(), "{right:?}");
+        assert!(!right.is_off(), "{right:?}");
+
+        let other_cut = disagreement(&hinted(&SONG, &stamps(&|_, t| t - 9.0)), &heard, 60.0, &p);
+        assert_eq!(other_cut.off, SONG.len(), "{other_cut:?}");
+        assert!(other_cut.is_off(), "{other_cut:?}");
+
+        let one_wrong = stamps(&|i, t| if i == 2 { t + 5.0 } else { t });
+        let one_wrong = disagreement(&hinted(&SONG, &one_wrong), &heard, 60.0, &p);
+        assert_eq!(one_wrong.off, 1, "{one_wrong:?}");
+        assert!(!one_wrong.is_off(), "{one_wrong:?}");
+    }
 
     #[test]
     fn untimed_lines_are_timed_by_ear_in_the_listeners_style() {

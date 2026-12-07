@@ -758,6 +758,9 @@
           <!-- Shown only beside finished auto-synced timings: the listener has watched them
                line up and can send them to LRCLIB without opening the editor. Asks first. -->
           <button id="lyrics-publish" class="lyric-dual lyric-publish" hidden>Looks right? Publish</button>
+          <!-- Shown only when LRCLIB's line times disagree with where the speech engine heard the
+               lines (a record timed to another cut): opens the editor with every line retimed. -->
+          <button id="lyrics-retime" class="lyric-dual" hidden></button>
           <!-- Shown only for lyrics with every line in two languages: names them, and
                cycles both / swapped / one / the other. -->
           <button id="lyrics-dual" class="lyric-dual" hidden></button>

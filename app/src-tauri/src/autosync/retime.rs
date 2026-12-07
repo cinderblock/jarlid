@@ -122,6 +122,32 @@ pub async fn autosync_retime(
     })
 }
 
+/// How far `synced`'s line times are from where the engine heard the same lines, when far
+/// enough to offer retiming (`autosync::retime::Disagreement::is_off`). `None` when they agree
+/// or the song hasn't been heard. See `plans/retime-mismatched-lrclib.md`.
+pub fn timing_off(
+    app: &AppHandle,
+    key: &str,
+    synced: &str,
+    duration: f64,
+) -> Option<crate::lyrics::TimingOff> {
+    let heard = heard_words(app, key)?;
+    let lines = autosync::lrc::parse(synced);
+    let hinted: Vec<Hinted> = lines
+        .iter()
+        .map(|l| Hinted {
+            text: &l.text,
+            hint: Some(l.t),
+        })
+        .collect();
+    let d = autosync::retime::disagreement(&hinted, &heard, duration, &Default::default());
+    d.is_off().then_some(crate::lyrics::TimingOff {
+        compared: d.compared,
+        off: d.off,
+        median: d.median,
+    })
+}
+
 /// `placed` refined by the forced aligner on the song's audio, and how many lines it had audio
 /// for; or why it couldn't be.
 async fn sharpen(
