@@ -671,7 +671,11 @@ debugLog.addEventListener("change", () => void persist());
 // Applied at once, like the theme: the window behind this page shows the change.
 for (const input of [visualizerNoLyrics, visualizerBackground]) {
   input.addEventListener("change", () => {
-    setVisualizerPrefs({ noLyrics: visualizerNoLyrics.checked, background: visualizerBackground.checked });
+    setVisualizerPrefs({
+      noLyrics: visualizerNoLyrics.checked,
+      background: visualizerBackground.checked,
+      window: visualizerWindow.checked,
+    });
     void persist();
   });
 }

@@ -263,7 +263,50 @@ function refreshVisualizer() {
   lyricsEl.classList.toggle("visualized", inPane);
   visualizer.pane.setShown(inPane);
   visualizer.behind.setShown(behind);
+  reflectVizFooter();
 }
+
+// The footer's visualizer controls, beside the version badge: where it shows, a click per
+// place, and a new scene while one is on screen. Hidden while the music is on a speaker.
+const vizPlaceBtn = $<HTMLButtonElement>("viz-place");
+const vizSkipBtn = $<HTMLButtonElement>("viz-skip");
+const PLACE_LABEL: Record<visualizer.Placement, string> = {
+  off: "Visualizer off",
+  pane: "Visualizer: no-lyrics songs",
+  behind: "Visualizer: behind",
+  window: "Visualizer: own window",
+};
+/** What a click does next; short, because the tooltip is one line. */
+const PLACE_TIP: Record<visualizer.Placement, string> = {
+  off: "Click to turn the visualizer off",
+  pane: "Click to show it for songs without lyrics",
+  behind: "Click to show it behind the window",
+  window: "Click to show it in its own window",
+};
+
+function reflectVizFooter() {
+  const place = visualizer.placementOf(visualizer.visualizerPrefs());
+  vizPlaceBtn.textContent = PLACE_LABEL[place];
+  vizSkipBtn.hidden = !visualizer.showing();
+}
+
+vizPlaceBtn.addEventListener("click", async () => {
+  vizPlaceBtn.disabled = true;
+  // Its text was about this click, which is now done.
+  tooltip.hidden = true;
+  try {
+    await visualizer.cyclePlacement();
+  } catch (e) {
+    console.error("could not change where the visualizer shows", e);
+    showToast(`Couldn't change where the visualizer shows: ${e}`);
+  } finally {
+    vizPlaceBtn.disabled = false;
+  }
+});
+attachTip(vizPlaceBtn, () => PLACE_TIP[visualizer.nextPlacement(visualizer.placementOf(visualizer.visualizerPrefs()))]);
+vizSkipBtn.addEventListener("click", visualizer.skipScene);
+attachTip(vizSkipBtn, () => "A new scene now");
+
 window.addEventListener(visualizer.VISUALIZER_PREF_CHANGED, refreshVisualizer);
 refreshVisualizer();
 
@@ -272,7 +315,7 @@ refreshVisualizer();
 // time. It has no lyrics or playhead of its own, so this window sends it what the pane shows:
 // the timed lines whenever they change, and the playhead as it moves.
 
-const VISUALIZER_WINDOW = "visualizer";
+const { VISUALIZER_WINDOW } = visualizer;
 
 /// The timed lines on the pane, or none: plain lyrics, no lyrics, or a track still loading.
 function sendLyrics() {

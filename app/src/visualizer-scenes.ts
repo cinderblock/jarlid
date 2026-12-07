@@ -45,6 +45,8 @@ export const SCENE_MIN_S = 14;
 /** …or at this age regardless. */
 export const SCENE_MAX_S = 30;
 export const SCENE_BLEND_S = 3;
+/** A scene asked for by hand blends in faster: the click should visibly do something. */
+export const SKIP_BLEND_S = 1;
 /** The onset pulse that counts as a strong beat. */
 const STRONG_BEAT = 0.7;
 
@@ -54,6 +56,10 @@ export class Scenes {
   /** When the current blend began; null until the first frame, so the first scene's age
    *  counts from when the view starts drawing, not from when the page loaded. */
   private at: number | null = null;
+  /** How long the current blend takes. */
+  private blendS = SCENE_BLEND_S;
+  /** A new scene was asked for, to start on the next frame. */
+  private skipping = false;
 
   constructor(private readonly pick: () => Scene = pickScene) {
     this.from = pick();
@@ -65,18 +71,25 @@ export class Scenes {
   now(t: number, pulse: number): Scene {
     this.at ??= t;
     const age = t - this.at;
-    if ((age > SCENE_MIN_S && pulse > STRONG_BEAT) || age > SCENE_MAX_S) {
+    if (this.skipping || (age > SCENE_MIN_S && pulse > STRONG_BEAT) || age > SCENE_MAX_S) {
       // The next blend starts from wherever this one has got to.
       this.from = this.blend(age);
       this.to = this.pick();
       this.at = t;
+      this.blendS = this.skipping ? SKIP_BLEND_S : SCENE_BLEND_S;
+      this.skipping = false;
       return this.from;
     }
     return this.blend(age);
   }
 
+  /** Move on to a new scene at the next frame, whatever this one's age. */
+  skip() {
+    this.skipping = true;
+  }
+
   private blend(age: number): Scene {
-    const k = Math.min(1, Math.max(0, age / SCENE_BLEND_S));
+    const k = Math.min(1, Math.max(0, age / this.blendS));
     const e = k * k * (3 - 2 * k);
     const a = this.from;
     const b = this.to;

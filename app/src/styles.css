@@ -606,13 +606,49 @@ body:not(.remote) #topbar:has(#mode-wrap:not([hidden])) #station {
   box-shadow: 0 8px 24px var(--sh-soft);
 }
 
-/* Version badge doubles as the (unobtrusive) update control: faint version
-   number normally; accent "update to vX" when one is available; click acts. */
-#version {
+/* Bottom-right footer: the visualizer's controls, then the version badge. One row, so a
+   longer version text ("v1.2.3 available") pushes the controls over instead of under it. */
+#foot-right {
   position: fixed;
   bottom: 8px;
   right: 12px;
   z-index: 6;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+#foot-viz {
+  display: flex;
+  align-items: baseline;
+}
+/* The same faint text as the badge beside them: ambient until looked for. */
+#foot-viz button {
+  font-size: 0.65rem;
+  color: var(--faint);
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#foot-viz button:hover {
+  color: var(--dim);
+}
+#foot-viz button:disabled {
+  cursor: progress;
+}
+#viz-skip::before {
+  content: "· ";
+}
+/* On a speaker the visualizer has no audio to draw (see refreshVisualizer in main.ts). */
+body.remote #foot-viz {
+  display: none;
+}
+
+/* Version badge doubles as the (unobtrusive) update control: faint version
+   number normally; accent "update to vX" when one is available; click acts. */
+#version {
   font-size: 0.65rem;
   color: var(--faint);
   font-variant-numeric: tabular-nums;

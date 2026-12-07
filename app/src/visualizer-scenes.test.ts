@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { SCENE_BLEND_S, SCENE_MAX_S, SCENE_MIN_S, Scenes, pickScene, type Scene } from "./visualizer-scenes";
+import {
+  SCENE_BLEND_S,
+  SCENE_MAX_S,
+  SCENE_MIN_S,
+  SKIP_BLEND_S,
+  Scenes,
+  pickScene,
+  type Scene,
+} from "./visualizer-scenes";
 
 /** Scenes told apart by their zoom: the nth one picked has zoom n. */
 function numbered() {
@@ -29,6 +37,34 @@ describe("scenes", () => {
     expect(s.now(SCENE_MIN_S - 1 + SCENE_BLEND_S, 0).zoom).toBe(0);
     s.now(SCENE_MIN_S + 1, 1);
     expect(s.now(SCENE_MIN_S + 1 + SCENE_BLEND_S, 0).zoom).toBe(1);
+  });
+
+  test("a skip changes scene on the next frame, young or not, and blends in faster", () => {
+    const s = new Scenes(numbered());
+    s.now(0, 0);
+    s.skip();
+    expect(s.now(1, 0).zoom).toBe(0);
+    expect(s.now(1 + SKIP_BLEND_S, 0).zoom).toBe(1);
+    // Only once: the next frame carries on with the new scene.
+    expect(s.now(2 + SKIP_BLEND_S, 0).zoom).toBe(1);
+  });
+
+  test("a skip before the first frame changes scene on that frame", () => {
+    const s = new Scenes(numbered());
+    s.skip();
+    expect(s.now(5000, 0).zoom).toBe(0);
+    expect(s.now(5000 + SKIP_BLEND_S, 0).zoom).toBe(1);
+  });
+
+  test("after a skip, the next change blends at the usual pace", () => {
+    const s = new Scenes(numbered());
+    s.now(0, 0);
+    s.skip();
+    s.now(1, 0);
+    const t = 1 + SCENE_MAX_S + 1;
+    s.now(t, 0);
+    expect(s.now(t + SKIP_BLEND_S, 0).zoom).toBeLessThan(2);
+    expect(s.now(t + SCENE_BLEND_S, 0).zoom).toBe(2);
   });
 
   test("many changes in a row keep working", () => {

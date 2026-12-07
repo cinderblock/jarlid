@@ -193,6 +193,16 @@ export class VisualizerView {
     }
   }
 
+  /** Whether this view is on screen (or fading in). */
+  get isShown() {
+    return this.shown;
+  }
+
+  /** Drift into a new scene now rather than waiting for a beat. */
+  skipScene() {
+    this.scenes.skip();
+  }
+
   /** Build again after the GPU device was lost. */
   restart() {
     cancelAnimationFrame(this.raf);

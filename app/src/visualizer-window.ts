@@ -48,8 +48,17 @@ document.addEventListener("keydown", async (e) => {
     await setFullscreen(false);
   } else if (e.key === "l" || e.key === "L") {
     await cycleSubtitles();
+  } else if (e.key === "n" || e.key === "N") {
+    skipScene();
   }
 });
+
+/** N here, or the main window's footer button: a new scene now. */
+function skipScene() {
+  view.skipScene();
+  hint("Next scene");
+}
+void listen("visualizer://skip-scene", skipScene).catch((e) => console.error("could not listen for scene changes", e));
 
 // The pointer hides once it rests, so it doesn't sit on the picture.
 let stillTimer: ReturnType<typeof setTimeout> | null = null;

@@ -113,6 +113,10 @@ anywhere in it.
     show the synced lyrics over the picture, like subtitles, a line at a time or one big word
     at a time (`L` cycles them).
 
+  The footer, beside the version, cycles where it shows (off, songs without lyrics, behind the
+  window, its own window) and has a **Next scene** button while it is on screen (`N` in its
+  window).
+
   Not in speaker mode, where the audio never passes through Jarlid.
 - **Native Windows media integration**: hardware media keys and the volume-flyout / lock-screen
   media panel (title, artist, album art, live state) via a real SMTC session, fed from the player
