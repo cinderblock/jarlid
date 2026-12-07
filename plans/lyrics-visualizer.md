@@ -10,6 +10,7 @@
 4. (2026-11-23, round 2) An option to run the visualizer behind the whole main window.
 5. An option to run it in its own window, which can be fullscreened.
 6. In that window, optional lyrics one line at a time, like subtitles.
+7. (2026-12-07) A footer button to switch modes: where it shows, and the next scene.
 
 ## Decisions
 
@@ -48,6 +49,15 @@
   Settings: `visualizer { noLyrics, background, window, windowLyrics }` (renamed from
   `enabled`, never released).
 
+- **Round 3 (footer)**: the user chose "next scene" and "where it shows", in the footer.
+  Bottom-right, left of the version badge (`#foot-right` wraps both). The placement button
+  cycles off → no-lyrics songs → behind → own window, each step exactly one place (Settings can
+  still combine them); a combination counts as its most visible place. It saves through
+  `get_settings` / `set_settings` like the window's `L` key. Next scene shows only while a
+  picture is on screen; it skips in the main window's shown views and emits
+  `visualizer://skip-scene` to the window (`N` there too). A skip blends in over 1 s, not 3.
+  `visualizer.ts` now follows `settings://changed` itself, so every source updates the footer.
+
 ## Progress
 
 - [x] Carry-over fix (`23b6242`)
@@ -68,6 +78,9 @@
 - [x] Released in v1.28.0 (https://github.com/cinderblock/jarlid/releases/tag/v1.28.0)
 - [x] Bug #1 (https://github.com/cinderblock/jarlid/issues/1): stack overflow in scene changes, fixed and released in v1.28.1 with the review fixes
 - [ ] Watched in the real app: background mode, the window, full screen, subtitles (user)
+- [x] Round 3: footer placement cycle + Next scene, `Scenes.skip` (tested), README
+- [x] Round 3 checks: `bun test` (124 pass), `bun run build`
+- [ ] Round 3 watched in the real app (user)
 
 ## Findings
 
