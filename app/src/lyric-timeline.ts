@@ -128,7 +128,8 @@ async function load(h: TimelineHost) {
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   width = panel.clientWidth;
-  canvas.style.width = `${width}px`;
+  // The box's width is styles.css's (the panel's), never written from here: a rounded-up
+  // width would feed back into the panel this observer watches (issue #2).
   canvas.style.height = `${HEIGHT}px`;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(HEIGHT * dpr);

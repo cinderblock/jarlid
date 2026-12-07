@@ -230,8 +230,9 @@ function draw(s: Strip | undefined, force = false) {
   s.drawn = sig;
   const dpr = window.devicePixelRatio || 1;
   const { canvas } = s;
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${HEIGHT}px`;
+  // Only the bitmap is sized here; styles.css sizes the box to the strip. A width written
+  // from here would round the strip's fractional width up, widen the grid column the strip
+  // sits in, and resize the strip from inside its own ResizeObserver (issue #2).
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(HEIGHT * dpr);
   const g = canvas.getContext("2d")!;

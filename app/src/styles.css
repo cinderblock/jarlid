@@ -3081,8 +3081,11 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
   -webkit-user-select: none;
   touch-action: none;
 }
+/* Sized by CSS, never by lyric-sublines.ts, so the canvas can't hold its grid column open. */
 .ln-sub canvas {
   display: block;
+  width: 100%;
+  height: 100%;
 }
 .ln-sub-head {
   position: absolute;
@@ -3115,6 +3118,7 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
 }
 #lyric-timeline-canvas {
   display: block;
+  width: 100%;
 }
 #lyrics.editing .line.selected {
   background: rgba(var(--wash), 0.08);
