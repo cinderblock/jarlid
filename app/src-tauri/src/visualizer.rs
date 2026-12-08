@@ -1,8 +1,8 @@
-//! The visualizer's analysis: what is being heard, as a spectrum, sixty times a second.
+//! The visualizer's analysis: what is being heard, as a spectrum, once per frame drawn.
 //!
 //! The page has no audio of its own (playback is all in Rust), so it cannot use Web Audio's
 //! analyser. Instead this reads the player's [`audio::Scope`], the last moments of mixed audio
-//! as heard, and sends the page a frame of numbers to draw on the GPU:
+//! as heard, and answers the page with a frame of numbers to draw on the GPU:
 //!
 //! - [`BANDS`] spectrum bands, log-spaced from 30 Hz to 16 kHz, each 0..1;
 //! - the overall level, 0..1;
@@ -11,9 +11,11 @@
 //! - [`WAVE`] points of the waveform itself, the last ~20 ms, scaled to the song's recent peak
 //!   so a quiet song's wave is as tall as a loud one's.
 //!
-//! It runs only while a page has a visualizer on screen: [`visualizer_start`] starts a thread
-//! for that webview, and [`visualizer_stop`] or its window being destroyed ends it. The main
-//! window and the visualizer's own window each have one.
+//! The page asks with [`visualizer_frame`] once per animation frame, the way a Web Audio page
+//! polls its analyser. So frames come at the display's own rate (144 a second on a 144 Hz
+//! screen) and in step with it, and none are made while nothing is drawn: a hidden or minimised
+//! window has no animation frames. Each webview has an [`Analyser`] of its own, since its
+//! easing depends on how often that page asks; it goes when its window does.
 //!
 //! The visualizer's own window ([`WINDOW`]) is opened and closed from its setting by [`apply`].
 //!
@@ -21,14 +23,13 @@
 //! quiet acoustic track fills the picture as well as a loud master does. Band power is summed
 //! over each band, so music, which is roughly pink, comes out roughly level across the bands.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rustfft::num_complex::Complex32;
 use rustfft::FftPlanner;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Response;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::native::NativeEngine;
@@ -42,7 +43,15 @@ pub const BANDS: usize = 64;
 const FFT_LEN: usize = 4096;
 const LOW_HZ: f32 = 30.0;
 const HIGH_HZ: f32 = 16_000.0;
-const FRAME: Duration = Duration::from_micros(16_667);
+/// The frame the tuning below was set at. Easing and fading are per this long, scaled to the
+/// time actually between frames, so a 144 Hz screen moves at the same pace as a 60 Hz one.
+const REF_FRAME_S: f32 = 1.0 / 60.0;
+/// The longest step one frame takes: after a pause in drawing, ease on from where it was
+/// rather than jump.
+const MAX_DT_S: f32 = 0.1;
+/// How long the audio may stand still before it counts as nothing playing. Shorter gaps are a
+/// frame asked for before the device took more, and hold the last picture.
+const HOLD_S: f64 = 0.1;
 /// How far below the recent peak a band reads as empty.
 const RANGE_DB: f32 = 54.0;
 /// How fast the recent peak forgets a loud moment, per second.
@@ -60,49 +69,43 @@ const WAVE_PEAK_FALL_PER_S: f32 = 0.5;
 /// Floats per frame sent to the page.
 pub const FRAME_LEN: usize = BANDS + 3 + WAVE;
 
-/// The running analysis threads, by the label of the webview each one feeds.
+/// Each webview's analysis, by its label.
 #[derive(Default)]
-pub struct VisualizerCtl(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub struct VisualizerCtl(Mutex<HashMap<String, Arc<Mutex<Analyser>>>>);
 
-/// Start sending frames to `frames`, replacing any earlier subscriber from the same webview
-/// (a reloaded page).
+/// The next frame for the asking webview: [`FRAME_LEN`] little-endian `f32`s. Async so it runs
+/// off the main thread.
 #[tauri::command]
-pub fn visualizer_start(
+pub async fn visualizer_frame(
     webview: tauri::Webview,
     ctl: tauri::State<'_, VisualizerCtl>,
     native: tauri::State<'_, NativeEngine>,
-    frames: Channel<InvokeResponseBody>,
-) -> Result<(), String> {
-    let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut running = ctl.0.lock().map_err(|e| e.to_string())?;
-        if let Some(old) = running.insert(webview.label().to_string(), Arc::clone(&stop)) {
-            old.store(true, Ordering::Relaxed);
-        }
-    }
-    let native = native.inner().clone();
-    std::thread::Builder::new()
-        .name("visualizer".into())
-        .spawn(move || run(&native, &frames, &stop))
-        .map_err(|e| format!("could not start the visualizer thread: {e}"))?;
-    Ok(())
+) -> Result<Response, String> {
+    let analyser = {
+        let mut all = ctl.0.lock().map_err(|e| e.to_string())?;
+        let one = all
+            .entry(webview.label().to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(Analyser::new())));
+        Arc::clone(one)
+    };
+    let scope = native.try_engine().and_then(|e| e.scope());
+    let out = analyser
+        .lock()
+        .map_err(|e| e.to_string())?
+        .next(scope.as_deref(), Instant::now());
+    Ok(Response::new(
+        out.iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>(),
+    ))
 }
 
-#[tauri::command]
-pub fn visualizer_stop(
-    webview: tauri::Webview,
-    ctl: tauri::State<'_, VisualizerCtl>,
-) -> Result<(), String> {
-    stop(&ctl, webview.label());
-    Ok(())
-}
-
-/// End the analysis feeding the webview `label`, if any.
-fn stop(ctl: &VisualizerCtl, label: &str) {
-    let mut running = ctl.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = running.remove(label) {
-        old.store(true, Ordering::Relaxed);
-    }
+/// Drop the analysis of the webview `label`, if any.
+fn forget(ctl: &VisualizerCtl, label: &str) {
+    ctl.0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
 }
 
 /// Opening and closing the window, one change at a time.
@@ -161,50 +164,11 @@ fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
                 eprintln!("[visualizer] could not save the window being closed: {e}");
             }
         }
-        // Its analysis stops with it. Sending to a gone page doesn't fail, so the thread would
-        // never notice on its own.
-        tauri::WindowEvent::Destroyed => stop(&handle.state::<VisualizerCtl>(), WINDOW),
+        // Its analysis goes with it.
+        tauri::WindowEvent::Destroyed => forget(&handle.state::<VisualizerCtl>(), WINDOW),
         _ => {}
     });
     Ok(())
-}
-
-fn run(native: &NativeEngine, frames: &Channel<InvokeResponseBody>, stop: &AtomicBool) {
-    let mut analyser = Analyser::new();
-    let mut next = Instant::now();
-    let mut last_written = None;
-    let mut idle_sent = false;
-    while !stop.load(Ordering::Relaxed) {
-        let scope = native.try_engine().and_then(|e| e.scope());
-        let fresh = scope.as_ref().and_then(|s| {
-            let written = analyser.read(s);
-            (last_written != Some(written)).then(|| {
-                last_written = Some(written);
-                s.sample_rate()
-            })
-        });
-        let out = analyser.frame(fresh, FRAME.as_secs_f32());
-        // Once everything has fallen to nothing, one frame says so and then the page is left
-        // alone until there is something to show.
-        let idle = out.iter().all(|v| v.abs() < 1e-3);
-        if !(idle && idle_sent) {
-            let bytes = out.iter().flat_map(|v| v.to_le_bytes()).collect();
-            if frames.send(InvokeResponseBody::Raw(bytes)).is_err() {
-                // The page that asked has gone (reloaded or closed).
-                break;
-            }
-        }
-        idle_sent = idle;
-
-        next += FRAME;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else {
-            // Fell behind (the machine was asleep, say): carry on from now, not in a burst.
-            next = now;
-        }
-    }
 }
 
 struct Analyser {
@@ -221,8 +185,18 @@ struct Analyser {
     bands: [f32; BANDS],
     level: f32,
     low: f32,
-    last_low_db: f32,
+    /// The low end's recent levels, oldest first, by [`clock`](Self::clock): enough to look one
+    /// reference frame back.
+    low_history: VecDeque<(f64, f32)>,
     pulse: f32,
+    /// What the last fresh audio measured: bands, level, low end. Held through short gaps.
+    target: ([f32; BANDS], f32, f32),
+    /// Seconds of frames asked for, and when the last one was.
+    clock: f64,
+    last_frame: Option<Instant>,
+    /// Where the last read of the scope reached, and the [`clock`](Self::clock) when it moved.
+    last_read: Option<u64>,
+    fresh_at: f64,
     wave: [f32; WAVE],
     wave_peak: f32,
 }
@@ -247,39 +221,66 @@ impl Analyser {
             bands: [0.0; BANDS],
             level: 0.0,
             low: 0.0,
-            last_low_db: PEAK_FLOOR_DB - RANGE_DB,
+            low_history: VecDeque::new(),
             pulse: 0.0,
+            target: ([0.0; BANDS], 0.0, 0.0),
+            clock: 0.0,
+            last_frame: None,
+            last_read: None,
+            fresh_at: f64::NEG_INFINITY,
             wave: [0.0; WAVE],
             wave_peak: 0.0,
         }
     }
 
-    fn read(&mut self, scope: &audio::Scope) -> u64 {
-        scope.read_heard(&mut self.samples)
+    /// The frame for `now`, from `scope` if anything is playing.
+    fn next(&mut self, scope: Option<&audio::Scope>, now: Instant) -> [f32; FRAME_LEN] {
+        let dt = self.last_frame.map_or(REF_FRAME_S, |t| {
+            now.saturating_duration_since(t).as_secs_f32().min(MAX_DT_S)
+        });
+        self.last_frame = Some(now);
+        self.clock += f64::from(dt);
+        let fresh = scope.and_then(|s| {
+            let reached = s.read_heard(&mut self.samples, now);
+            (self.last_read != Some(reached)).then(|| {
+                self.last_read = Some(reached);
+                s.sample_rate()
+            })
+        });
+        self.frame(fresh, dt)
     }
 
-    /// One frame of output. `fresh` is the sample rate when new audio was read since the last
-    /// frame, `None` when nothing is playing, in which case everything falls away.
+    /// One frame of output, `dt` seconds after the last. `fresh` is the sample rate when new
+    /// audio was read since the last frame, `None` when not; once that has lasted [`HOLD_S`],
+    /// nothing is playing and everything falls away.
     fn frame(&mut self, fresh: Option<u32>, dt: f32) -> [f32; FRAME_LEN] {
-        let target = match fresh {
+        let steps = dt / REF_FRAME_S;
+        let (bands, level, low, onset) = match fresh {
             Some(rate) => {
+                self.fresh_at = self.clock;
                 self.trace(dt);
-                self.measure(rate, dt)
+                let (bands, level, low, onset) = self.measure(rate, dt);
+                self.target = (bands, level, low);
+                (bands, level, low, onset)
             }
-            // The low end's last level stays: a frame that only missed new audio (a long output
-            // period, or the engine busy for a moment) must not make the next one look like a
-            // hit from silence.
+            // Asked again before the device took more: the same picture, and no second hit.
+            None if self.clock - self.fresh_at < HOLD_S => {
+                let (bands, level, low) = self.target;
+                (bands, level, low, 0.0)
+            }
+            // The low end's last level stays: a gap (a long output period, or the engine busy
+            // for a moment) must not make the next frame look like a hit from silence.
             None => {
-                self.wave.iter_mut().for_each(|w| *w *= 0.8);
+                let fade = 0.8f32.powf(steps);
+                self.wave.iter_mut().for_each(|w| *w *= fade);
                 ([0.0; BANDS], 0.0, 0.0, 0.0)
             }
         };
-        let (bands, level, low, onset) = target;
         for (shown, want) in self.bands.iter_mut().zip(bands) {
-            *shown = ease(*shown, want);
+            *shown = ease(*shown, want, steps);
         }
-        self.level = ease(self.level, level);
-        self.low = ease(self.low, low);
+        self.level = ease(self.level, level, steps);
+        self.low = ease(self.low, low, steps);
         self.pulse = (self.pulse * (-dt / 0.18).exp()).max(onset);
 
         let mut out = [0.0; FRAME_LEN];
@@ -350,10 +351,25 @@ impl Analyser {
         // 12 dB of headroom puts a full mix near the top without pinning it there.
         let level = scale(level_db + 12.0);
         let low = scale(low_db);
-        // A rise of 6 dB or more in the low end within one frame is a hit.
-        let onset = ((low_db - self.last_low_db - 3.0) / 6.0).clamp(0.0, 1.0) * low;
-        self.last_low_db = low_db;
+        // A rise of 6 dB or more in the low end within one reference frame is a hit.
+        let onset = ((low_db - self.low_before(low_db) - 3.0) / 6.0).clamp(0.0, 1.0) * low;
         (bands, level, low, onset)
+    }
+
+    /// The low end as it was about one reference frame ago, remembering `now_db` for later.
+    /// The newest level at least ¾ of a frame old: at 60 Hz the last frame's, at 144 Hz the
+    /// one two frames back. Before there is one, the oldest there is.
+    fn low_before(&mut self, now_db: f32) -> f32 {
+        let old_enough = |t: f64| self.clock - t >= 0.75 * f64::from(REF_FRAME_S);
+        while self.low_history.get(1).is_some_and(|&(t, _)| old_enough(t)) {
+            self.low_history.pop_front();
+        }
+        let before = self
+            .low_history
+            .front()
+            .map_or(PEAK_FLOOR_DB - RANGE_DB, |&(_, db)| db);
+        self.low_history.push_back((self.clock, now_db));
+        before
     }
 }
 
@@ -366,10 +382,11 @@ fn to_db(power: f32) -> f32 {
     10.0 * power.max(1e-15).log10()
 }
 
-/// Up quickly, down gently: hits read as hits and the picture doesn't flicker.
-fn ease(shown: f32, want: f32) -> f32 {
-    let k = if want > shown { 0.55 } else { 0.12 };
-    shown + (want - shown) * k
+/// Up quickly, down gently: hits read as hits and the picture doesn't flicker. The rates are
+/// per reference frame; `steps` is how many of those this frame is.
+fn ease(shown: f32, want: f32, steps: f32) -> f32 {
+    let k = if want > shown { 0.55f32 } else { 0.12 };
+    shown + (want - shown) * (1.0 - (1.0 - k).powf(steps))
 }
 
 /// For each band, which FFT bins it covers and by how much. A bin covers `[k − ½, k + ½]` bin
@@ -435,7 +452,7 @@ mod tests {
         let rate = 48_000;
         let mut a = Analyser::new();
         a.samples = sine(1000.0, rate, 0.5);
-        let (bands, ..) = a.measure(rate, FRAME.as_secs_f32());
+        let (bands, ..) = a.measure(rate, REF_FRAME_S);
         let peak = (0..BANDS)
             .max_by(|&x, &y| bands[x].total_cmp(&bands[y]))
             .unwrap();
@@ -448,7 +465,7 @@ mod tests {
     fn silence_draws_nothing() {
         let mut a = Analyser::new();
         a.samples = vec![0.0; FFT_LEN];
-        let (bands, level, low, onset) = a.measure(48_000, FRAME.as_secs_f32());
+        let (bands, level, low, onset) = a.measure(48_000, REF_FRAME_S);
         assert!(bands.iter().all(|b| *b == 0.0));
         assert_eq!((level, low, onset), (0.0, 0.0, 0.0));
     }
@@ -458,9 +475,9 @@ mod tests {
         let rate = 48_000;
         let mut a = Analyser::new();
         a.samples = sine(60.0, rate, 0.01);
-        a.measure(rate, FRAME.as_secs_f32());
+        a.measure(rate, REF_FRAME_S);
         a.samples = sine(60.0, rate, 0.8);
-        let (.., onset) = a.measure(rate, FRAME.as_secs_f32());
+        let (.., onset) = a.measure(rate, REF_FRAME_S);
         assert!(onset > 0.9, "onset {onset}");
     }
 
@@ -469,15 +486,59 @@ mod tests {
         let rate = 48_000;
         let mut a = Analyser::new();
         a.samples = sine(375.0, rate, 0.1);
-        a.trace(FRAME.as_secs_f32());
+        a.trace(REF_FRAME_S);
         let top = a.wave.iter().fold(0.0f32, |m, w| m.max(w.abs()));
         assert!((top - 1.0).abs() < 1e-3, "{top}");
         // Silence is flat, however long it lasts.
         a.samples = vec![0.0; FFT_LEN];
         for _ in 0..600 {
-            a.trace(FRAME.as_secs_f32());
+            a.trace(REF_FRAME_S);
         }
         assert!(a.wave.iter().all(|w| *w == 0.0));
+    }
+
+    #[test]
+    fn a_frame_without_new_audio_holds_the_picture() {
+        let mut a = Analyser::new();
+        a.samples = sine(1000.0, 48_000, 0.5);
+        for _ in 0..30 {
+            a.frame(Some(48_000), REF_FRAME_S);
+        }
+        let before = a.bands;
+        a.frame(None, REF_FRAME_S);
+        // Still easing toward the same picture, not falling away.
+        assert!(
+            a.bands.iter().zip(before).all(|(now, was)| *now >= was),
+            "{:?}",
+            a.bands
+        );
+    }
+
+    #[test]
+    fn easing_keeps_pace_at_any_frame_rate() {
+        let at_60 = ease(0.0, 1.0, 1.0);
+        let at_120 = ease(ease(0.0, 1.0, 0.5), 1.0, 0.5);
+        assert!((at_60 - at_120).abs() < 1e-6, "{at_60} {at_120}");
+    }
+
+    #[test]
+    fn a_kick_reads_as_a_hit_at_144_hz() {
+        let rate = 48_000;
+        let mut a = Analyser::new();
+        let dt = 1.0 / 144.0;
+        a.samples = sine(60.0, rate, 0.01);
+        for _ in 0..10 {
+            a.clock += f64::from(dt);
+            a.measure(rate, dt);
+        }
+        // The kick lands over two short frames, 6 dB each: neither alone is a hit.
+        a.samples = sine(60.0, rate, 0.02);
+        a.clock += f64::from(dt);
+        a.measure(rate, dt);
+        a.samples = sine(60.0, rate, 0.04);
+        a.clock += f64::from(dt);
+        let (.., onset) = a.measure(rate, dt);
+        assert!(onset > 0.9, "onset {onset}");
     }
 
     #[test]
@@ -485,7 +546,7 @@ mod tests {
         let mut a = Analyser::new();
         a.bands = [1.0; BANDS];
         for _ in 0..120 {
-            a.frame(None, FRAME.as_secs_f32());
+            a.frame(None, REF_FRAME_S);
         }
         assert!(a.bands.iter().all(|b| *b < 1e-3));
     }

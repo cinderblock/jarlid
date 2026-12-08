@@ -29,6 +29,8 @@
   FFT (`rustfft`) at 60 Hz only while the visualizer is on screen, and streams 64 log bands,
   level, low end, an onset pulse, and 256 waveform points to the page over a Tauri `Channel`
   as raw bytes. Levels are relative to the song's recent peak (AGC).
+  *Since 2026-12-07 the page polls `visualizer_frame` once per animation frame instead of a
+  60 Hz thread and `Channel`; see `plans/visualizer-performance.md`.*
 - **Renderer**: WebGPU feedback loop (`app/src/visualizer.ts`): each frame warps the previous
   one (zoom, rotate, ripple, hue drift, decay), draws the waveform (line, ring or spiral)
   additively into it, then presents with an optional mirrored echo. Scene parameters are

@@ -144,6 +144,11 @@ body {
 #visualizer-bg.on {
   opacity: 0.55;
 }
+/* Over a moving picture a backdrop blur is redone every frame. These are near-opaque anyway, so
+   while the visualizer is behind the window they go without. */
+:root.visualizer-behind :is(#mode-panel, .page-panel, .select-panel, #toast) {
+  backdrop-filter: none;
+}
 #visualizer-bg canvas {
   width: 100%;
   height: 100%;

@@ -265,6 +265,7 @@ function refreshVisualizer() {
   lyricsEl.classList.toggle("visualized", inPane);
   visualizer.pane.setShown(inPane);
   visualizer.behind.setShown(behind);
+  document.documentElement.classList.toggle("visualizer-behind", behind);
   reflectVizFooter();
 }
 

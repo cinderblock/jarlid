@@ -3,9 +3,9 @@
 // visualizer's own window (visualizer.ts and visualizer-window.ts place them).
 //
 // The page has no audio of its own (Rust decodes and plays it), so the spectrum and waveform
-// are measured in Rust (visualizer.rs) from what the speaker is playing, and arrive sixty times
-// a second as raw floats over a Tauri channel. One channel per page, open while any view on the
-// page is showing.
+// are measured in Rust (visualizer.rs) from what the speaker is playing. Each animation frame
+// asks for the next one as raw floats, the way a Web Audio page polls its analyser: frames come
+// at the display's rate, and stop with the drawing when the window is hidden or minimised.
 //
 // Drawn with WebGPU as a feedback loop, the way MilkDrop and the old iTunes visualizer drew:
 // each frame starts from the last one, zoomed, turned and rippled a little, its colours shifted
@@ -15,7 +15,7 @@
 //
 // If WebGPU won't start, the view says so rather than quietly showing nothing.
 
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { Scenes } from "./visualizer-scenes";
 
 const BANDS = 64;
@@ -29,31 +29,29 @@ const FADE_MS = 600;
 // ---- the analysis feed, one per page -----------------------------------------------
 
 let latest = new Float32Array(FRAME_LEN);
-let feeding = 0;
+let asking = false;
+/** Why the last question failed, for the views to stop on rather than ask again forever. */
+let feedError: unknown = null;
 
-// A reloaded page leaves the last one's analysis running with nobody to draw it.
-void invoke("visualizer_stop");
-
-async function subscribe() {
-  if (feeding++ > 0) return;
-  const frames = new Channel<ArrayBuffer>();
-  frames.onmessage = (data) => {
-    if (feeding > 0) latest = new Float32Array(data);
-  };
-  await invoke("visualizer_start", { frames });
-}
-
-function unsubscribe() {
-  if (--feeding > 0) return;
-  void invoke("visualizer_stop");
-  // Whatever is still fading out does so with the music falling away.
-  latest = new Float32Array(FRAME_LEN);
+/** Ask for the next frame, to draw on the next animation frame. One question at a time, however
+ *  many views on the page are drawing. */
+function pull() {
+  if (asking) return;
+  asking = true;
+  invoke<ArrayBuffer>("visualizer_frame")
+    .then((data) => (latest = new Float32Array(data)))
+    .catch((e) => (feedError = e))
+    .finally(() => (asking = false));
 }
 
 // ---- WebGPU, shared by the page's views ------------------------------------------
 
 /** The feedback image: two textures, each frame drawn into one from the other. */
 const FEEDBACK_FORMAT: GPUTextureFormat = "rgba16float";
+/** The feedback image's most pixels, about 1280 × 720; the present pass scales it to the
+ *  canvas. The trails are soft anyway, and a full window at full resolution moved four times the
+ *  memory every frame for no visible gain. */
+const FEEDBACK_MAX_PX = 1280 * 720;
 
 interface Core {
   device: GPUDevice;
@@ -134,7 +132,13 @@ interface Target {
   uniforms: GPUBuffer;
   waveBuf: GPUBuffer;
   waveBind: GPUBindGroup;
-  frames: { size: [number, number]; tex: GPUTexture[]; warpBind: GPUBindGroup[]; presentBind: GPUBindGroup[] } | null;
+  frames: {
+    size: [number, number];
+    tex: GPUTexture[];
+    views: GPUTextureView[];
+    warpBind: GPUBindGroup[];
+    presentBind: GPUBindGroup[];
+  } | null;
   /** Which of the two textures holds the last frame. */
   cur: number;
 }
@@ -144,8 +148,6 @@ export class VisualizerView {
   private raf = 0;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private failed = false;
-  /** Whether this view holds a share of the analysis feed. */
-  private subscribed = false;
   private building: Promise<void> | null = null;
   private target: Target | null = null;
   private readonly scenes = new Scenes();
@@ -154,6 +156,8 @@ export class VisualizerView {
   private waveHue = Math.random();
   private themeCheckedAt = -Infinity;
   private lightTheme = false;
+  /** The canvas's size in device pixels, as last laid out. */
+  private size: [number, number] = [1, 1];
 
   /**
    * `stage` gets the class `on` while showing, for the fade; `message` takes the reason if
@@ -166,6 +170,10 @@ export class VisualizerView {
     private readonly backdrop: Backdrop
   ) {
     views.add(this);
+    new ResizeObserver(([entry]) => {
+      const box = entry.devicePixelContentBoxSize[0];
+      this.size = [Math.max(1, box.inlineSize), Math.max(1, box.blockSize)];
+    }).observe(canvas, { box: "device-pixel-content-box" });
   }
 
   /** Show the picture, or fade it out. Idempotent. A view that failed shows its reason
@@ -181,12 +189,11 @@ export class VisualizerView {
       }
       void this.start();
     } else {
-      this.release();
       this.stopTimer = setTimeout(() => {
         this.stopTimer = null;
         cancelAnimationFrame(this.raf);
         this.raf = 0;
-        // Out of sight: the feedback textures go back, a frame's worth at full window size.
+        // Out of sight: the feedback textures go back.
         this.target?.frames?.tex.forEach((x) => x.destroy());
         if (this.target) this.target.frames = null;
       }, FADE_MS);
@@ -213,23 +220,7 @@ export class VisualizerView {
 
   private async start() {
     if (this.failed) return;
-    if (!this.subscribed) {
-      this.subscribed = true;
-      try {
-        await subscribe();
-      } catch (e) {
-        this.fail(`The visualizer couldn't start: ${e}`);
-        return;
-      }
-    }
     await this.ensureBuilt();
-  }
-
-  /** This view's share of the page's analysis feed, given back. */
-  private release() {
-    if (!this.subscribed) return;
-    this.subscribed = false;
-    unsubscribe();
   }
 
   /** One build at a time: shown, hidden and shown again while the GPU is still starting would
@@ -285,7 +276,6 @@ export class VisualizerView {
     this.message.textContent = why;
     this.message.hidden = false;
     this.canvas.hidden = true;
-    this.release();
   }
 
   /** The feedback textures at `w` × `h`, starting black. */
@@ -300,20 +290,22 @@ export class VisualizerView {
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       })
     );
-    const bind = (pipeline: GPURenderPipeline, x: GPUTexture) =>
+    const views = tex.map((x) => x.createView());
+    const bind = (pipeline: GPURenderPipeline, view: GPUTextureView) =>
       device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: t.uniforms } },
           { binding: 1, resource: t.c.sampler },
-          { binding: 2, resource: x.createView() },
+          { binding: 2, resource: view },
         ],
       });
     t.frames = {
       size: [w, h],
       tex,
-      warpBind: tex.map((x) => bind(t.c.warp, x)),
-      presentBind: tex.map((x) => bind(t.c.present, x)),
+      views,
+      warpBind: views.map((x) => bind(t.c.warp, x)),
+      presentBind: views.map((x) => bind(t.c.present, x)),
     };
     t.cur = 0;
     return t.frames;
@@ -335,15 +327,20 @@ export class VisualizerView {
     const dt = Math.min(0.1, Math.max(0, (now - (this.lastNow || now)) / 1000));
     this.lastNow = now;
 
+    if (feedError !== null) throw new Error(`the player sent no analysis (${feedError})`);
+    // For the next frame; this one draws the last answer.
+    pull();
+
     const canvas = this.canvas;
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    const [w, h] = this.size;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    const frames = this.sizeFrames(t, w, h);
+    const scale = Math.min(1, Math.sqrt(FEEDBACK_MAX_PX / (w * h)));
+    const fw = Math.max(1, Math.round(w * scale));
+    const fh = Math.max(1, Math.round(h * scale));
+    const frames = this.sizeFrames(t, fw, fh);
     // The theme changes rarely; reading styles every frame would be waste.
     if (this.backdrop === "pane" && now - this.themeCheckedAt > 500) {
       this.themeCheckedAt = now;
@@ -362,12 +359,12 @@ export class VisualizerView {
 
     // prettier-ignore
     this.u.set([
-      w, h, time, dt * 60,
+      fw, fh, time, dt * 60,
       bass, mid, treb, pulse,
       s.zoom, s.rot, s.warp, s.warpFreq,
       s.decay, s.hueShift, s.waveMode, s.waveSize,
       s.cx, s.cy, this.waveHue, latest[BANDS],
-      opaque ? 1 : 0, s.echo, 0, 0,
+      opaque ? 1 : 0, s.echo, w, h,
     ]);
     const { device } = t.c;
     device.queue.writeBuffer(t.uniforms, 0, this.u);
@@ -378,7 +375,7 @@ export class VisualizerView {
     const feedback = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: frames.tex[next].createView(),
+          view: frames.views[next],
           clearValue: { r: 0, g: 0, b: 0, a: 1 },
           loadOp: "clear",
           storeOp: "store",
@@ -455,8 +452,8 @@ struct U {
   level: f32,
   opaque: f32,
   echo: f32,
-  pad0: f32,
-  pad1: f32,
+  // The canvas, in device pixels; res is the feedback image's size.
+  screen: vec2f,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var samp: sampler;
@@ -559,12 +556,12 @@ fn wave_fs(in: WaveOut) -> @location(0) vec4f {
   return vec4f(col, 1.0);
 }
 
-// The feedback image onto the canvas, with the echo laid over it, highlights rolled off rather
+// The feedback image onto the canvas, scaled up to it, with the echo laid over it, highlights rolled off rather
 // than clipped. Either opaque, on black, or light over what is beneath, which shows through
 // where the picture is dark (see Backdrop).
 @fragment
 fn present_fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let uv = pos.xy / u.res;
+  let uv = pos.xy / u.screen;
   var c = textureSampleLevel(prev, samp, uv, 0.0).rgb;
   if (u.echo > 0.0) {
     let e = (vec2f(1.0) - uv - 0.5) / 1.35 + 0.5;
