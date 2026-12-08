@@ -26,6 +26,7 @@ pub mod ctc;
 pub mod draft;
 pub mod lookalike;
 pub mod lrc;
+pub mod missing;
 pub mod refine;
 pub mod repeat;
 pub mod retime;

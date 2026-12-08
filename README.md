@@ -78,6 +78,11 @@ anywhere in it.
   times disagree with where the speech engine heard the same lines, usually because they were
   timed to another cut of the song (a remix, a sped-up cover, a radio edit). It opens the editor
   with every line timed by ear, ignoring LRCLIB's times, for you to check and save.
+- **N lines missing? Add** *(with auto-sync)*: shown when the speech engine clearly heard
+  singing that LRCLIB's lyrics leave out (a skipped line, an extra chorus, a spoken part). It
+  opens the editor with those lines added where they were sung, word-timed, in the words the
+  engine heard: fix them, delete any that aren't lyrics, and save. Every song with synced
+  lyrics is heard once for this, even when LRCLIB already has its word timings.
 - **Lookalike letters**: some lyrics, LRCLIB's included, carry Cyrillic or Greek letters drawn
   like Latin ones (a Cyrillic `е` in "mе"), or invisible characters. They are made plain Latin
   wherever lyrics are read or saved, so the words match what is sung. Real Cyrillic and Greek

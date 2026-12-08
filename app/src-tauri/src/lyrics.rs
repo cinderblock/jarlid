@@ -71,6 +71,20 @@ pub struct Lyrics {
     /// like `stale`.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub timing_off: Option<TimingOff>,
+    /// Lines the speech engine heard clearly that these lyrics leave out, in time order. The
+    /// pane offers to add them. Output only, like `stale`.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<MissingLine>>,
+}
+
+/// A line the lyrics leave out, as the speech engine heard it (see `autosync::missing`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingLine {
+    pub start: f64,
+    pub text: String,
+    /// Each word's start, by position in the text's whitespace-separated words.
+    pub words: Vec<f64>,
 }
 
 /// How far off a record's line times are (see `autosync::retime::Disagreement`).
@@ -300,6 +314,10 @@ pub async fn fetch_lyrics(
                 synced,
                 duration.or(found.duration).unwrap_or_default(),
             );
+            // Lines left out, judged against the line times: not when those are off.
+            if found.timing_off.is_none() {
+                found.missing = crate::autosync::retime::missing_lines(&app, &key, synced);
+            }
         }
     }
     // Lines timed but not their words: place the words, from the record's own Lyricsfile or
@@ -639,6 +657,7 @@ fn from_lrclib(v: &serde_json::Value, source: &str) -> Lyrics {
             .and_then(|x| x.as_str())
             .and_then(crate::lyricsfile::parse),
         timing_off: None,
+        missing: None,
     }
 }
 

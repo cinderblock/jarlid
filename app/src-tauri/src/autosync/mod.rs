@@ -296,7 +296,9 @@ async fn run(
         .then(|| component::aligner_installed(app))
         .flatten();
     let job = if lyrics.overridden || lyrics.synced.is_some() {
-        if crate::word_timing::wants_hearing(&lyrics) && heard(app, &key).is_none() {
+        // Heard once whatever the lines carry: the heard words place words the lyrics don't
+        // time, and show where the lyrics leave a line out or were timed to another cut.
+        if heard(app, &key).is_none() {
             Job::Words
         } else if aligner.is_some() && wants_refining(app, &key, &lyrics) {
             Job::Refine

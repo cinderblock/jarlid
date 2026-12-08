@@ -331,6 +331,31 @@ export function dropBlips(lines: Line[]): Line[] {
   });
 }
 
+/// A line the lyrics leave out, as the speech engine heard it (`MissingLine` in Rust).
+export interface HeardLine {
+  start: number;
+  text: string;
+  /// Each word's start; empty when they don't pair up with the text's words.
+  words: number[];
+}
+
+/// Put each heard line in `lines` where it was sung: before the first line timed after it.
+/// Returns where each went, by index in the result.
+export function insertHeard(lines: Line[], heard: HeardLine[]): number[] {
+  const at: number[] = [];
+  for (const h of [...heard].sort((a, b) => a.start - b.start)) {
+    const t = Math.round(h.start * 100) / 100;
+    let i = lines.findIndex((l) => l.t !== null && l.t > t);
+    if (i < 0) i = lines.length;
+    const line: Line = { t, text: h.text };
+    if (h.words.length && h.words.length === wordsOf(h.text).length) line.words = [...h.words];
+    lines.splice(i, 0, line);
+    // Earlier insertions sit before this one: theirs don't move.
+    at.push(i);
+  }
+  return at;
+}
+
 /// The editor's lines from a Lyricsfile's timing. A line's end becomes the empty line that
 /// clears the display there, which is how the editor (and LRC) hold a pause.
 export function fromTiming(timing: TimedLine[]): Line[] {

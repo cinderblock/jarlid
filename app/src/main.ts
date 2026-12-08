@@ -110,6 +110,7 @@ const lyricsVersionsBtn = $("lyrics-versions");
 const lyricsFlagBtn = $("lyrics-flag");
 const lyricsPublishBtn = $<HTMLButtonElement>("lyrics-publish");
 const lyricsRetimeBtn = $<HTMLButtonElement>("lyrics-retime");
+const lyricsMissingBtn = $<HTMLButtonElement>("lyrics-missing");
 
 const fmt = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0;
@@ -1845,22 +1846,39 @@ function refreshPublishChip() {
     !autoPublication();
   lyricsPublishBtn.disabled = publishing;
   lyricsPublishBtn.textContent = publishing ? "Publishing…" : "Looks right? Publish";
-  // The two chips come and go at the same moments: new lyrics, the editor or picker opening.
-  refreshRetimeChip();
+  // The chips come and go at the same moments: new lyrics, the editor or picker opening.
+  refreshFixChips();
 }
 
-/// Offered when LRCLIB's line times disagree with where the speech engine heard the lines:
-/// a record timed to another cut of the song (`timingOff`, from `fetch_lyrics`).
-function refreshRetimeChip() {
+/// The offers to fix LRCLIB's lyrics from what the speech engine heard (from `fetch_lyrics`):
+/// retime lines timed to another cut of the song (`timingOff`), or add lines they leave out
+/// (`missing`). One at a time: lines placed against wrong times would be wrong too.
+function refreshFixChips() {
   const off = lastLyrics?.timingOff;
-  lyricsRetimeBtn.hidden =
-    !off ||
-    lyricEditor.isEditing() ||
-    lyricPicker.isOpen() ||
-    // The pane can still hold the last track's lyrics while the new track's load.
-    `${lastMeta.title}|${lastMeta.artist}` !== currentKey;
+  lyricsRetimeBtn.hidden = !off || paneBusy();
   if (off) lyricsRetimeBtn.textContent = `Off by ${Math.round(off.median)} s? Retime`;
+  const missing = lastLyrics?.missing?.length ?? 0;
+  lyricsMissingBtn.hidden = !missing || lyricsRetimeBtn.hidden === false || paneBusy();
+  lyricsMissingBtn.textContent = `${missing} ${missing === 1 ? "line" : "lines"} missing? Add`;
 }
+
+/// The editor or picker owns the pane, or it still holds the last track's lyrics.
+function paneBusy() {
+  return lyricEditor.isEditing() || lyricPicker.isOpen() || `${lastMeta.title}|${lastMeta.artist}` !== currentKey;
+}
+
+// Opens the editor with the heard lines added where they were sung, to fix and save.
+lyricsMissingBtn.addEventListener("click", () => {
+  const missing = lastLyrics?.missing;
+  if (!missing?.length || lyricEditor.isEditing()) return;
+  lyricsEditBtn.click();
+  if (lyricEditor.isEditing()) lyricEditor.addHeardLines(missing);
+});
+attachTip(lyricsMissingBtn, () => {
+  const missing = lastLyrics?.missing ?? [];
+  const first = missing[0] ? `, like “${missing[0].text}”` : "";
+  return `The speech engine clearly heard singing that these lyrics leave out${first}. Add opens the editor with ${missing.length === 1 ? "it" : "them"} added where ${missing.length === 1 ? "it was" : "they were"} sung, for you to fix and save.`;
+});
 
 // Opens the editor with every line retimed from what was heard, to check and save.
 lyricsRetimeBtn.addEventListener("click", () => {

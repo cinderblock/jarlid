@@ -148,6 +148,43 @@ pub fn timing_off(
     })
 }
 
+/// Lines the engine heard clearly that `synced` leaves out (`autosync::missing`), or `None` when
+/// there are none or the song hasn't been heard.
+pub fn missing_lines(
+    app: &AppHandle,
+    key: &str,
+    synced: &str,
+) -> Option<Vec<crate::lyrics::MissingLine>> {
+    let heard = heard_words(app, key)?;
+    let lines = autosync::lrc::parse(synced);
+    let hinted: Vec<Hinted> = lines
+        .iter()
+        .map(|l| Hinted {
+            text: &l.text,
+            hint: Some(l.t),
+        })
+        .collect();
+    let found = autosync::missing::find(&hinted, &heard, &Default::default());
+    let out: Vec<crate::lyrics::MissingLine> = found
+        .iter()
+        .map(|m| {
+            let text = m.text();
+            // The heard words one to one with the text's, as the editor indexes word times.
+            let words = if text.split_whitespace().count() == m.words.len() {
+                m.words.iter().map(|w| w.start).collect()
+            } else {
+                Vec::new()
+            };
+            crate::lyrics::MissingLine {
+                start: m.start(),
+                text,
+                words,
+            }
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// `placed` refined by the forced aligner on the song's audio, and how many lines it had audio
 /// for; or why it couldn't be.
 async fn sharpen(

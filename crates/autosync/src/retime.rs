@@ -85,16 +85,26 @@ pub struct Retime {
     pub coverage: f64,
 }
 
-/// Bounds on the learned stamping offset, seconds.
-const OFFSET_RANGE: (f64, f64) = (-0.8, 0.4);
+fn sung(l: &Hinted) -> bool {
+    !l.text.trim().is_empty() && !is_section_label(l.text)
+}
 
-pub fn retime(lines: &[Hinted], heard: &[Heard], duration: f64, p: &Params) -> Retime {
-    let sung = |l: &Hinted| !l.text.trim().is_empty() && !is_section_label(l.text);
-    let hints: Vec<Option<f64>> = lines
+/// Each line's hint, for sung lines only.
+fn sung_hints(lines: &[Hinted]) -> Vec<Option<f64>> {
+    lines
         .iter()
         .map(|l| if sung(l) { l.hint } else { None })
-        .collect();
+        .collect()
+}
 
+/// Every lyric word with its line, and for each the heard word it matched, if any. A heard word
+/// far from where the hints put its line costs more to match (see the module docs).
+pub(crate) fn match_hinted(
+    lines: &[Hinted],
+    heard: &[Heard],
+    p: &Params,
+) -> (Vec<(usize, String)>, Vec<Option<usize>>) {
+    let hints = sung_hints(lines);
     // Every lyric word with its line, and the span the hints expect it in: from this line's
     // hint (or the last one before it) to the next later hint, give or take `slack`.
     let mut lyric: Vec<(usize, String)> = Vec::new();
@@ -119,6 +129,15 @@ pub fn retime(lines: &[Hinted], heard: &[Heard], duration: f64, p: &Params) -> R
     let expected: Vec<Option<(f64, f64)>> = lyric.iter().map(|(i, _)| spans[*i]).collect();
     let heard_words: Vec<String> = heard.iter().map(|h| words(&h.text).concat()).collect();
     let pairs = align::match_words(&lyric, heard, &heard_words, &expected, &p.align);
+    (lyric, pairs)
+}
+
+/// Bounds on the learned stamping offset, seconds.
+const OFFSET_RANGE: (f64, f64) = (-0.8, 0.4);
+
+pub fn retime(lines: &[Hinted], heard: &[Heard], duration: f64, p: &Params) -> Retime {
+    let hints = sung_hints(lines);
+    let (lyric, pairs) = match_hinted(lines, heard, p);
     let matched_words = pairs.iter().filter(|x| x.is_some()).count();
 
     // Seconds per word, as the line aligner measures it.

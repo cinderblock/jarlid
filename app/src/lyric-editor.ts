@@ -33,6 +33,8 @@ import {
   insertLines,
   isBlank,
   dropBlips,
+  insertHeard,
+  type HeardLine,
   joinDown,
   joinLine,
   reviewState,
@@ -82,6 +84,9 @@ export interface Lyrics {
   /// Set when the line times disagree with where the speech engine heard the same lines: the
   /// record was timed to another cut of the song. The pane offers to retime it.
   timingOff?: { compared: number; off: number; median: number } | null;
+  /// Lines the speech engine heard clearly that these lyrics leave out. The pane offers to add
+  /// them.
+  missing?: HeardLine[] | null;
 }
 
 export interface EditorContext {
@@ -1098,6 +1103,22 @@ autoTimeBtn.addEventListener("click", () => void autoTime());
 /// Retime every sung line from what was heard, ignoring the times the lines came with: the
 /// pane's "Retime" offer, for a record timed to another cut of the song.
 export const retimeFromScratch = () => autoTime(true);
+
+/// Add the lines the speech engine heard that the lyrics leave out, each where it was sung, as
+/// one undoable edit: the pane's "missing lines" offer. Their words are as heard, to fix.
+export function addHeardLines(heard: HeardLine[]) {
+  if (busy || stamping || !ctx || !heard.length) return;
+  recordEdit("heard lines");
+  const at = insertHeard(lines, heard);
+  markDirty();
+  render();
+  settleHistory();
+  const n = at.length;
+  setStatus(
+    `Added ${n} ${n === 1 ? "line" : "lines"} the speech engine heard that the lyrics leave out (${n === 1 ? "line" : "lines"} ${at.map((i) => i + 1).join(", ")}). The words are as heard: fix them, delete any that aren't lyrics, then save.`,
+    "ok"
+  );
+}
 
 function checkLine(i: number) {
   const t = lines[i].t;

@@ -203,24 +203,6 @@ pub fn placement(
     })
 }
 
-/// Whether hearing the song would give `lyrics` word times it lacks: it has timed lines without
-/// their words that its own Lyricsfile words can't place either.
-pub fn wants_hearing(lyrics: &crate::lyrics::Lyrics) -> bool {
-    if lyrics.draft.is_some() {
-        return false;
-    }
-    let Some(synced) = lyrics.synced.as_deref() else {
-        return false;
-    };
-    let existing = lyrics.timing.as_deref().unwrap_or_default();
-    let lrc = autosync::lrc::parse(synced);
-    let own = lyricsfile_words(existing);
-    let timed = time_words(&lines_of(&lrc, lyrics.duration), &own, &Params::default());
-    lrc.iter().zip(&timed).any(|(l, t)| {
-        needs_words(&l.text) && exact(existing, l.t, &l.text).is_none() && t.matched == 0
-    })
-}
-
 /// The LRC's lines as spans: each lasts until the next starts.
 fn lines_of(lrc: &[autosync::lrc::Line], duration: Option<f64>) -> Vec<Line<'_>> {
     lrc.iter()
@@ -426,49 +408,6 @@ mod tests {
         let t = l.timing.unwrap();
         assert_eq!(t[0].words[1].start, 1.42);
         assert_eq!(t[1].words[1].start, 3.5);
-    }
-
-    #[test]
-    fn hearing_is_wanted_only_for_lines_the_records_own_words_cant_place() {
-        let partial = lyrics(
-            "[00:01.00] one two
-[00:03.00] three four
-",
-            Some(vec![TimedLine {
-                text: "one two".into(),
-                start: 1.2,
-                end: None,
-                words: vec![word("one", 1.2), word("two", 1.7)],
-            }]),
-        );
-        assert!(wants_hearing(&partial));
-        let whole = lyrics(
-            "[00:01.00] one two
-[00:03.00] three four
-",
-            Some(vec![TimedLine {
-                text: "one two three four".into(),
-                start: 1.2,
-                end: None,
-                words: vec![
-                    word("one", 1.2),
-                    word("two", 1.7),
-                    word("three", 3.1),
-                    word("four", 3.6),
-                ],
-            }]),
-        );
-        assert!(!wants_hearing(&whole));
-        assert!(wants_hearing(&lyrics(
-            "[00:01.00] one two
-",
-            None
-        )));
-        assert!(!wants_hearing(&lyrics(
-            "[00:01.00] one
-",
-            None
-        )));
     }
 
     #[test]

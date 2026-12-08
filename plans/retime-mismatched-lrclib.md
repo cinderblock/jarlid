@@ -36,6 +36,28 @@ song, Jarlid should notice and offer to fix them from what the speech engine hea
   `lyricEditor.retimeFromScratch()` = `autoTime(true)`: sung lines go to `autosync_retime` with
   no time; blank lines keep theirs (kept only while inside a gap the singing left).
 
+## Missing lines (Cameron: "sure", 2026-12-07)
+
+- `autosync::missing::find` (`crates/autosync/src/missing.rs`): lyric words matched to heard
+  words as `retime` matches them (`retime::match_hinted`, extracted for this), line times as
+  hints. Unmatched heard words in runs (split at silences > 1.5 s); dropped when the matched
+  heard words on both sides belong to the same lyric line (a mishearing inside it), shorter than
+  5 words, or mean confidence < 0.85.
+- Every song with synced lyrics is now heard once (`Job::Words` whenever nothing is heard yet;
+  `word_timing::wants_hearing` removed). Before, a record with its own word timings was never
+  heard, so My Darkest Days had nothing to compare against.
+- `fetch_lyrics` sets output-only `Lyrics.missing` (`[{start, text, words}]`) for lyrics that
+  aren't a local edit or a draft, and not when `timing_off` is set.
+- Pane: chip `#lyrics-missing` "N lines missing? Add" (hidden while Retime is offered). Click:
+  opens the editor, `lyricEditor.addHeardLines` → `insertHeard` (`edit-lines.ts`) puts each
+  before the first line timed after it, word times kept; one undoable edit; status names them.
+- Corpus (`cargo run --release -p autosync --example missing -- <cache dir>`), 382 songs: 15
+  flagged at the final thresholds. Real finds include a spoken intro/outro (SkyDxddy — Sirens),
+  repeated outro hooks (Sam Sparro, Sophie Powers — U Love It, iyah may — Good Citizen), lines
+  left out (Metric — Gold Guns Girls "Is it ever gonna be enough?", Paris Paloma, The Offspring
+  "Hey, that's something everyone can enjoy"). About 3 are noise (5–6 word mishearings at
+  p 0.85–0.93, e.g. "it in my way to"). At 4 words / p 0.8 it was 40 songs, mostly noise.
+
 ## Findings
 
 - Nightcore record vs heard (seconds, LRCLIB → heard): verse 1 24.3 → 13.9; first chorus
@@ -59,13 +81,16 @@ song, Jarlid should notice and offer to fix them from what the speech engine hea
 - [x] Detector + tests + corpus example (`crates/autosync`).
 - [x] `fetch_lyrics` `timingOff`, chip, editor retime-from-scratch, README.
 - [x] Commit (tests: autosync retime 5 pass, bun 124 pass, tsc and cargo check clean).
-- [ ] Cameron tries it on a flagged song (Nightcore — Listen To Your Heart).
+- [x] Blank-line blips from Lyricsfile line ends (`9a19ecf`, `MIN_PAUSE` = 1 s).
+- [x] Missing lines: detector, hearing every synced song, `missing`, chip, editor insert, README.
+- [x] Commit missing lines (crate 68 tests, app lyric/autosync 32, bun 127, tsc clean).
+- [ ] Release (Cameron, 2026-12-07: "when we're done here, we should probably cut a new
+  release"): minor bump, own commit, tag, CI.
+- [ ] Cameron tries Retime (Nightcore — Listen To Your Heart) and Add (a flagged song).
 
 ## Open questions
 
-1. Detect lines LRCLIB's record is missing (heard singing that no line covers) and offer to add
-   them? Needs the song heard even when the record has its own word timings. Not started;
-   awaiting a yes.
+(none)
 
 ## Things not to do
 

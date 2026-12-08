@@ -3,6 +3,7 @@ import {
   applyReview,
   dropBlips,
   endsInPause,
+  insertHeard,
   fromTiming,
   lineEnd,
   mergeTiming,
@@ -464,4 +465,26 @@ describe("editing as text", () => {
     insertLines(lines, { line: 2, off: 0 }, [{ t: 18, text: "la la" }], false);
     expect(lines[2]).toEqual({ t: 18, text: "la la" });
   });
+});
+
+test("heard lines go where they were sung, with their word times", () => {
+  const lines: Line[] = [
+    { t: 72.35, text: "Your body's lightin' up the room" },
+    { t: 76.14, text: "" },
+    { t: 78.76, text: "There's nothing hotter than a" },
+  ];
+  const at = insertHeard(lines, [
+    { start: 90.004, text: "But I want girls gone wild", words: [90, 90.4, 90.8, 91.2, 91.6, 92] },
+    { start: 76.6, text: "Now on a naughty girl like you", words: [] },
+  ]);
+  expect(lines.map((l) => [l.t, l.text])).toEqual([
+    [72.35, "Your body's lightin' up the room"],
+    [76.14, ""],
+    [76.6, "Now on a naughty girl like you"],
+    [78.76, "There's nothing hotter than a"],
+    [90, "But I want girls gone wild"],
+  ]);
+  expect(at).toEqual([2, 4]);
+  expect(lines[2].words).toBeUndefined();
+  expect(lines[4].words).toEqual([90, 90.4, 90.8, 91.2, 91.6, 92]);
 });
