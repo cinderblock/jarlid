@@ -317,6 +317,20 @@ export function insertLines(lines: Line[], at: Pos, frags: Line[], reviewing: bo
   return { line: at.line + frags.length - 1, off: last.text.length };
 }
 
+/// The shortest gap between a line's end and the next line's start that is kept as a pause.
+/// Word-timed Lyricsfiles end nearly every line a fraction of a second before the next; as
+/// empty lines those would only blink the display and pad the edit with rows that do nothing.
+export const MIN_PAUSE = 1;
+
+/// `lines` without empty timed lines that clear the display for less than [`MIN_PAUSE`].
+export function dropBlips(lines: Line[]): Line[] {
+  return lines.filter((l, i) => {
+    if (!isBlank(l) || l.t === null || i === 0 || isBlank(lines[i - 1])) return true;
+    const n = nextTimed(lines, i);
+    return n < 0 || lines[n].t! - l.t >= MIN_PAUSE;
+  });
+}
+
 /// The editor's lines from a Lyricsfile's timing. A line's end becomes the empty line that
 /// clears the display there, which is how the editor (and LRC) hold a pause.
 export function fromTiming(timing: TimedLine[]): Line[] {
@@ -327,7 +341,7 @@ export function fromTiming(timing: TimedLine[]): Line[] {
     if (tl.words?.length && tl.words.length === n) line.words = tl.words.map((w) => w.start);
     out.push(line);
     const next = timing[i + 1];
-    if (tl.end != null && tl.text.trim() && (!next || tl.end < next.start)) {
+    if (tl.end != null && tl.text.trim() && (!next || next.start - tl.end >= MIN_PAUSE)) {
       const cleared = next && !next.text.trim() && Math.abs(next.start - tl.end) < 0.005;
       if (!cleared) out.push({ t: tl.end, text: "" });
     }
@@ -503,7 +517,7 @@ export function mergeTiming(lines: Line[], timing: TimedLine[]): Line[] {
     if (tl.words?.length && tl.words.length === wordsOf(out[i].text).length) {
       out[i].words = tl.words.map((w) => w.start);
     }
-    if (tl.end != null && !endsInPause(out, i) && tl.end < lineEnd(out, i, Infinity) - 0.005) {
+    if (tl.end != null && !endsInPause(out, i) && lineEnd(out, i, Infinity) - tl.end >= MIN_PAUSE) {
       out.splice(i + 1, 0, { t: tl.end, text: "" });
     }
   }

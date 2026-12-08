@@ -32,6 +32,7 @@ import {
   editText,
   insertLines,
   isBlank,
+  dropBlips,
   joinDown,
   joinLine,
   reviewState,
@@ -226,6 +227,9 @@ function load(l: Lyrics) {
   const draft = l.draft;
   reviewing = !!draft;
   if (draft) applyReview(lines, draft);
+  // Pauses too short to be any, from line ends an older version wrote into saved edits. Not in
+  // a draft: its review is indexed by the lines as written.
+  else lines = dropBlips(lines);
   resetHistory();
 }
 

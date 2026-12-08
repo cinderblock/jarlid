@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyReview,
+  dropBlips,
   endsInPause,
   fromTiming,
   lineEnd,
@@ -263,6 +264,50 @@ describe("merging a Lyricsfile's timing onto the LRC's lines", () => {
     expect(merged[0].words).toEqual([10, 10.4, 10.7, 11]);
     // The input is left alone.
     expect(lrc[0].words).toBeUndefined();
+  });
+
+  test("an end a moment before the next line is no pause", () => {
+    // Word-timed Lyricsfiles end almost every line just before the next one starts.
+    const timing = [
+      { text: "One", start: 1, end: 2.9 },
+      { text: "Two", start: 3, end: 4 },
+      { text: "Three", start: 6 },
+    ];
+    expect(fromTiming(timing).map((l) => [l.t, l.text])).toEqual([
+      [1, "One"],
+      [3, "Two"],
+      [4, ""],
+      [6, "Three"],
+    ]);
+    const lrc: Line[] = [{ t: 1, text: "One" }, { t: 3, text: "Two" }, { t: 6, text: "Three" }];
+    expect(mergeTiming(lrc, timing).map((l) => [l.t, l.text])).toEqual([
+      [1, "One"],
+      [3, "Two"],
+      [4, ""],
+      [6, "Three"],
+    ]);
+  });
+
+  test("saved blips are dropped; real pauses and untimed gaps stay", () => {
+    const lines: Line[] = [
+      { t: 1, text: "One" },
+      { t: 2.9, text: "" },
+      { t: 3, text: "Two" },
+      { t: 4, text: "" },
+      { t: 6, text: "Three" },
+      { t: null, text: "" },
+      { t: null, text: "Untimed" },
+      { t: 9.5, text: "" },
+    ];
+    expect(dropBlips(lines).map((l) => [l.t, l.text])).toEqual([
+      [1, "One"],
+      [3, "Two"],
+      [4, ""],
+      [6, "Three"],
+      [null, ""],
+      [null, "Untimed"],
+      [9.5, ""],
+    ]);
   });
 
   test("an end that is already an empty line isn't doubled", () => {
