@@ -84,8 +84,9 @@ song, Jarlid should notice and offer to fix them from what the speech engine hea
 - [x] Blank-line blips from Lyricsfile line ends (`9a19ecf`, `MIN_PAUSE` = 1 s).
 - [x] Missing lines: detector, hearing every synced song, `missing`, chip, editor insert, README.
 - [x] Commit missing lines (crate 68 tests, app lyric/autosync 32, bun 127, tsc clean).
-- [ ] Release (Cameron, 2026-12-07: "when we're done here, we should probably cut a new
-  release"): minor bump, own commit, tag, CI.
+- [x] Released [v1.29.0](https://github.com/cinderblock/jarlid/releases/tag/v1.29.0)
+  (`1d1da44`), 2026-12-07 4:42 PM PST (00:42Z). Run 47956204695 `success`; setup `.exe`, `.sig`
+  and `latest.json` attached; marked Latest.
 - [ ] Cameron tries Retime (Nightcore — Listen To Your Heart) and Add (a flagged song).
 
 ## Open questions
