@@ -47,4 +47,5 @@ step with the display at any refresh rate.
 - [x] 5 small
 - [x] checks: cargo test (audio 49, app visualizer 9), clippy clean on touched files (app has
   pre-existing `-D warnings` failures elsewhere), tsc, bun test 127, vite build
+- [x] Shipped in v1.29.1 (2026-12-07 9:31 PM PST): https://github.com/cinderblock/Pandora/releases/tag/v1.29.1
 - [ ] Look at it in the running app: smoothness at 144 Hz, wave line sharpness at the 720p cap
