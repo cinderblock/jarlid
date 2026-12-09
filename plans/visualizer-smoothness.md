@@ -64,4 +64,5 @@ Scaled to fit ~12 ms: everything else (0.5–0.71), except Cyber Lattice at 18.9
 - [x] Slimmed: Constellation, Cyber Lattice, Vector Scope, Ocean Waves, Infinity Mirror, 3D Torus
 - [x] Ocean Waves: the band index wrapped with `fract`, a hard seam in the front rows' right side
 - [x] Tests (145) and build pass; committed
+- [x] Released as v1.30.1 (`29a0e19`; you called these fixes, so patch)
 - [ ] Look at it in the running app (only headless renders so far)
