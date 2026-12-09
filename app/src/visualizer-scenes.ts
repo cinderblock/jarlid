@@ -606,15 +606,10 @@ export function createSceneDeck(r: () => number = Math.random): () => Scene {
   };
 }
 
-/** A scene lasts at least this long, and changes on the next strong beat after it… */
-export const SCENE_MIN_S = 14;
-/** …or at this age regardless. */
-export const SCENE_MAX_S = 30;
+/** One scene per song: a new song blends into the next scene over this long. */
 export const SCENE_BLEND_S = 3;
 /** A scene asked for by hand blends in faster: the click should visibly do something. */
 export const SKIP_BLEND_S = 1;
-/** The onset pulse that counts as a strong beat. */
-const STRONG_BEAT = 0.7;
 
 export class Scenes {
   private from: Scene;
@@ -626,6 +621,8 @@ export class Scenes {
   private blendS = SCENE_BLEND_S;
   /** A new scene was asked for, to start on the next frame. */
   private skipping = false;
+  /** A new song started: move on at the next frame, at the usual pace. */
+  private advancing = false;
   /** Pre-picked target when `skip()` is called so the caller can show the new scene's name immediately. */
   private pending: Scene | null = null;
 
@@ -640,10 +637,10 @@ export class Scenes {
   }
 
   /** Full transition state at time `t` (seconds): both worlds, eased blend factor, and mixed params. */
-  frame(t: number, pulse: number): SceneFrame {
+  frame(t: number): SceneFrame {
     this.at ??= t;
     const age = t - this.at;
-    if (this.skipping || (age > SCENE_MIN_S && pulse > STRONG_BEAT) || age > SCENE_MAX_S) {
+    if (this.skipping || this.advancing) {
       // The next blend starts from wherever this one has got to.
       this.from = this.blend(age);
       this.to = this.pending ?? this.pick();
@@ -651,6 +648,7 @@ export class Scenes {
       this.at = t;
       this.blendS = this.skipping ? SKIP_BLEND_S : SCENE_BLEND_S;
       this.skipping = false;
+      this.advancing = false;
       return { from: this.from, to: this.to, blend: 0, mixed: this.from };
     }
     const k = Math.min(1, Math.max(0, age / this.blendS));
@@ -659,8 +657,14 @@ export class Scenes {
   }
 
   /** The blended scene at time `t` (seconds). */
-  now(t: number, pulse: number): Scene {
-    return this.frame(t, pulse).mixed;
+  now(t: number): Scene {
+    return this.frame(t).mixed;
+  }
+
+  /** A new song started: the next scene blends in on the next frame. A skip already asked for
+   *  wins, at its faster pace. */
+  nextSong() {
+    this.advancing = true;
   }
 
   /** Move on to a new scene at the next frame, whatever this one's age. Returns the new scene's name. */

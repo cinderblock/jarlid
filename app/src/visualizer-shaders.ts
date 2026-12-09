@@ -38,6 +38,8 @@ struct U {
   world0: vec4f,
   // [40..43] Active world motion: x = speed, y = intensity, z = hueOffset, w = passRole (0 single, +1 incoming, -1 outgoing)
   world1: vec4f,
+  // [44..47] x = centroid eased over ~2.5 s, y = level eased over ~1.2 s, zw = unused
+  slow: vec4f,
 };
 
 struct WorldParams {

@@ -18,6 +18,7 @@
 // while it is shown: a refusal is often only until the GPU process has finished restarting.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Scenes, type Scene } from "./visualizer-scenes";
 import { BANDS, BASE_SHADER, PARTICLE_COUNT, WAVE, worldShader } from "./visualizer-shaders";
 
@@ -44,6 +45,22 @@ function pull() {
     .catch((e) => (feedError = e))
     .finally(() => (asking = false));
 }
+
+// ---- which song is playing, one listener per page -----------------------------------
+// One scene per song: each view moves on when this count goes up.
+
+let songKey: string | null = null;
+let songSerial = 0;
+
+void listen<{ id?: string; title: string; artist: string; album: string }>("engine://nowplaying", (e) => {
+  const np = e.payload;
+  if (!np.id && !np.title) return;
+  const key = np.id || `${np.title}|${np.artist}|${np.album}`;
+  if (key === songKey) return;
+  // The first song this page hears of is the one its first scene is already showing.
+  if (songKey !== null) songSerial++;
+  songKey = key;
+}).catch((e) => console.error("visualizer: could not listen for song changes", e));
 
 // ---- WebGPU, shared by the page's views ------------------------------------------
 
@@ -209,7 +226,7 @@ async function initCore(): Promise<Core> {
 export type Backdrop = "pane" | "behind" | "screen";
 
 /** The uniform block: 11 vec4f slots = 44 floats (176 bytes). See `struct U` in visualizer-shaders.ts. */
-const U_FLOATS = 44;
+const U_FLOATS = 48;
 
 interface Target {
   c: Core;
@@ -251,6 +268,12 @@ export class VisualizerView {
   private energyClock = Math.random() * 10;
   private bassClock = Math.random() * 10;
   private beatPhase = 0;
+  /** The spectral centroid and level, eased over seconds: for a picture that should follow the
+   *  music's register and loudness without twitching on every note. */
+  private slowCentroid = 0.3;
+  private slowLevel = 0;
+  /** The song this view's scene belongs to (`songSerial`). */
+  private songSeen = songSerial;
   private beatSign = 1;
   private wasHighPulse = false;
   private themeCheckedAt = -Infinity;
@@ -316,7 +339,7 @@ export class VisualizerView {
     return this.scenes.currentName;
   }
 
-  /** Drift into a new scene now rather than waiting for a beat. Returns its name. */
+  /** A new scene now rather than at the next song. Returns its name. */
   skipScene(): string {
     return this.scenes.skip();
   }
@@ -551,7 +574,15 @@ export class VisualizerView {
       this.wasHighPulse = false;
     }
 
-    const sf = this.scenes.frame(time, pulse);
+    const slowK = 1 - Math.exp(-dt / 2.5);
+    this.slowCentroid += (centroid - this.slowCentroid) * slowK;
+    this.slowLevel += (level - this.slowLevel) * (1 - Math.exp(-dt / 1.2));
+
+    if (this.songSeen !== songSerial) {
+      this.songSeen = songSerial;
+      this.scenes.nextSong();
+    }
+    const sf = this.scenes.frame(time);
     const m = sf.mixed;
     const wa = sf.from;
     const wb = sf.to;
@@ -581,6 +612,8 @@ export class VisualizerView {
       wb.world, wb.palette, wb.variant, wb.symmetry,
       // [40..43] world1 (role: 0 steady state, +1 incoming during crossfade)
       wb.speed, wb.intensity, wb.hueOffset, fading ? 1 : 0,
+      // [44..47] slow
+      this.slowCentroid, this.slowLevel, 0, 0,
     ]);
 
     const { device } = t.c;
