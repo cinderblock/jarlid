@@ -44,6 +44,8 @@
   --sh-deep: rgba(0, 0, 0, 0.6);
 
   --art-filter: blur(64px) saturate(1.4) brightness(0.55);
+  /* #art-glow: the cover's own light around it. */
+  --art-glow-filter: blur(48px) saturate(2.2);
 
   /* The station tile drawn from a name when there is no cover. Only the hue varies,
      per station; these two keep every tile at one depth so a list of them reads as a
@@ -94,6 +96,8 @@
 
   /* Brighten rather than darken the art wash, or the page turns muddy. */
   --art-filter: blur(64px) saturate(1.25) brightness(1.3);
+  /* A touch brighter too, so the glow reads as light on the pale page rather than a stain. */
+  --art-glow-filter: blur(48px) saturate(1.9) brightness(1.1);
 
   /* Pale tiles with dark initials, the mirror of the dark theme's arrangement. */
   --tile-s: 46%;
@@ -297,6 +301,32 @@ body {
    result, one less thing deciding what may hang off the art's edges. */
 .art-wrap {
   aspect-ratio: 1;
+  position: relative;
+}
+/* The cover lit by itself: a copy of it, a little larger, blurred well past recognition and
+   pushed more saturated, so the light around the art is the art's own colours. Only the
+   playing song's art has one.
+
+   `z-index: -1` with no stacking context on the wrap puts it at the back of #player's, behind
+   the title and everything else in the column as well as the art: a glow that reaches past the
+   art's edges must not wash over the text under it. #player's own background is transparent,
+   so the window's ambient art still shows through around it. */
+#art-glow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 18px;
+  z-index: -1;
+  transform: scale(1.08);
+  filter: var(--art-glow-filter);
+  opacity: 0.8;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+#art-glow:not([src]) {
+  display: none;
 }
 #art {
   width: 100%;
@@ -304,7 +334,9 @@ body {
   object-fit: cover;
   display: block;
   border-radius: 18px;
-  box-shadow: 0 30px 80px var(--sh-deep), 0 0 0 1px rgba(var(--wash), 0.06);
+  /* A tight contact shadow only: a deep, wide one painted over #art-glow and dirtied the
+     bottom of it. The glow does the lifting. */
+  box-shadow: 0 12px 32px var(--sh), 0 0 0 1px rgba(var(--wash), 0.06);
   background: rgba(var(--wash), 0.04);
   transition: opacity 0.25s ease;
 }

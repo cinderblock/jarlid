@@ -85,6 +85,7 @@ const player = $("player");
 const loginHint = $("login-hint");
 const bg = $("bg");
 const artEl = $<HTMLImageElement>("art");
+const artGlowEl = $<HTMLImageElement>("art-glow");
 const titleEl = $("title");
 const titleInner = $("title-inner");
 const artistEl = $("artist");
@@ -1427,13 +1428,14 @@ function setArt(url: string, fallback: string) {
   const img = new Image();
   img.onload = () => {
     if (token !== artToken) return; // newer art superseded this one
-    artEl.style.opacity = "0";
+    showArt(false);
     setTimeout(() => {
       if (token !== artToken) return;
       artLoading = "";
       artEl.src = url;
+      artGlowEl.src = url;
       bg.style.backgroundImage = `url("${url}")`;
-      artEl.style.opacity = "1";
+      showArt(true);
     }, 180);
   };
   img.onerror = () => {
@@ -1453,8 +1455,15 @@ function clearArt() {
   ++artToken; // a cover still loading belongs to a song that is no longer the one on screen
   artLoading = "";
   artEl.removeAttribute("src");
+  artGlowEl.removeAttribute("src");
   bg.style.backgroundImage = "";
-  artEl.style.opacity = "1";
+  showArt(true);
+}
+
+/** Fade the art in or out, and its glow with it. The glow's own resting opacity is in the CSS. */
+function showArt(visible: boolean) {
+  artEl.style.opacity = visible ? "1" : "0";
+  artGlowEl.style.opacity = visible ? "" : "0";
 }
 
 /**
@@ -1464,9 +1473,9 @@ function clearArt() {
  * the next song shares this one's album art, or has none — it comes back on its own.
  */
 function hideArtForNextSong() {
-  artEl.style.opacity = "0";
+  showArt(false);
   setTimeout(() => {
-    if (!artLoading) artEl.style.opacity = "1";
+    if (!artLoading) showArt(true);
   }, 260);
 }
 
