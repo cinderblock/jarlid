@@ -13,7 +13,8 @@
 // away from the centre in trails. How it zooms, turns and ripples, and how the wave is drawn,
 // is a "scene"; every so often, on a beat, the picture drifts into a new one.
 //
-// If WebGPU won't start, the view says so rather than quietly showing nothing.
+// If WebGPU won't start, the view says so rather than quietly showing nothing, and keeps asking
+// while it is shown: a refusal is often only until the GPU process has finished restarting.
 
 import { invoke } from "@tauri-apps/api/core";
 import { Scenes } from "./visualizer-scenes";
@@ -64,6 +65,25 @@ interface Core {
 
 let core: Promise<Core> | null = null;
 const views = new Set<VisualizerView>();
+
+/** The page's GPU, started once and shared. A failed start is forgotten, so the next view to
+ *  ask starts again rather than inheriting the failure for the life of the page. */
+function getCore(): Promise<Core> {
+  if (!core) {
+    const starting = initCore();
+    core = starting;
+    starting.catch(() => {
+      if (core === starting) core = null;
+    });
+  }
+  return core;
+}
+
+/** How long a view waits before asking for the GPU again, at first and at most. Just after the
+ *  GPU process is reset (its watchdog kills it on a driver hang), Chromium refuses adapters for
+ *  a while, so a refusal is often only for now. */
+const RETRY_FIRST_MS = 1000;
+const RETRY_MAX_MS = 30_000;
 
 async function initCore(): Promise<Core> {
   if (!navigator.gpu) throw new Error("navigator.gpu is missing");
@@ -148,6 +168,8 @@ export class VisualizerView {
   private raf = 0;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private failed = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryMs = RETRY_FIRST_MS;
   private building: Promise<void> | null = null;
   private target: Target | null = null;
   private readonly scenes = new Scenes();
@@ -189,6 +211,11 @@ export class VisualizerView {
       }
       void this.start();
     } else {
+      // Out of sight, there is nothing to ask for the GPU for; showing again asks at once.
+      if (this.retryTimer !== null) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
       this.stopTimer = setTimeout(() => {
         this.stopTimer = null;
         cancelAnimationFrame(this.raf);
@@ -233,8 +260,7 @@ export class VisualizerView {
   private async build() {
     try {
       if (!this.target) {
-        core ??= initCore();
-        const c = await core;
+        const c = await getCore();
         const context = this.canvas.getContext("webgpu");
         if (!context) throw new Error("the canvas has no WebGPU context");
         // Premultiplied: the picture is light laid over what is beneath the canvas.
@@ -257,9 +283,11 @@ export class VisualizerView {
         this.target = { c, context, uniforms, waveBuf, waveBind, frames: null, cur: 0 };
       }
     } catch (e) {
-      this.fail(`The visualizer needs WebGPU, and the graphics driver wouldn't provide it (${e}).`);
+      this.waitForGpu(e);
       return;
     }
+    this.retryMs = RETRY_FIRST_MS;
+    this.hideReason();
     const t = this.target;
     if (this.shown && !this.failed && this.raf === 0) {
       this.raf = requestAnimationFrame((now) => this.draw(t, now));
@@ -273,9 +301,35 @@ export class VisualizerView {
     this.failed = true;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this.showReason(why);
+  }
+
+  /** No GPU for now: say so where the picture would be, and ask again while shown, waiting
+   *  longer each time. One refusal must not end the visualizer for the life of the page: after
+   *  a GPU process reset the main window asked again at once, was refused, and stayed blank
+   *  while a window opened later drew fine. */
+  private waitForGpu(e: unknown) {
+    const why = `The visualizer needs WebGPU, and the graphics driver isn't providing it (${e}). Trying again.`;
+    console.error(why);
+    this.showReason(why);
+    if (!this.shown || this.retryTimer !== null) return;
+    const wait = this.retryMs;
+    this.retryMs = Math.min(RETRY_MAX_MS, wait * 2);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.shown && !this.failed) void this.ensureBuilt();
+    }, wait);
+  }
+
+  private showReason(why: string) {
     this.message.textContent = why;
     this.message.hidden = false;
     this.canvas.hidden = true;
+  }
+
+  private hideReason() {
+    this.message.hidden = true;
+    this.canvas.hidden = false;
   }
 
   /** The feedback textures at `w` × `h`, starting black. */

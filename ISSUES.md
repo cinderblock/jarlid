@@ -27,3 +27,18 @@ lints the code was written before: `chunks_exact_to_as_chunks` (`crates/audio/sr
 `manual_is_multiple_of`, unnecessary pointer casts (`app/src-tauri/src/lib.rs`), and dead
 `Blend::rate_for` / `can_match` (`app/src-tauri/src/settings.rs`). Reproduce: run it in
 `crates/` or `app/src-tauri/`. Matters because a real new warning is lost among them.
+
+## WebView2's GPU process hangs and is killed by its watchdog
+
+Four crash dumps in `%LOCALAPPDATA%\com.camer.pandora-desktop\EBWebView\Crashpad\reports` on
+2026-12-07, at 8:57, 10:04, 10:27 and 11:57 PM PST, all the GPU process (Dawn and the Intel
+driver loaded), all `mov dword ptr [0],1337h` with a `GpuWatchdog` thread: Chromium killing a
+GPU main thread that stopped responding. Process uptimes 15, 10, 24 and 90 minutes. WebView2
+158.0.4370.61. No dumps from before that evening, the first one 40 minutes after `c92d805`
+(visualizer pulls a frame per animation frame). No display-driver reset (event 4101) in the
+System log.
+
+Reproduce: run the app with the visualizer showing for a few hours, then look in that folder
+(`cdb -z <dump> -c ".ecxr; kc"` shows the watchdog crash; msedge has no public symbols).
+Matters because every kill drops every WebGPU device in the app, and before the fix in
+`plans/visualizer-gpu-recovery.md` it left the main window's visualizer dead until restart.
