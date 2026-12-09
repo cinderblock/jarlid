@@ -37,3 +37,4 @@ Asked 2026-12-08:
 - [x] `coverflow.ts` + tests; strip rewrite; flight rewrite; CSS; README
 - [x] tsc, bun test (136 pass), headless screenshots of rest / hover / wheel / flight
 - [ ] Try in the running app (feel of `FLOW_EASE_MS`, `FLOW_STACK`, wheel speed)
+- [ ] Ships in the next minor release (after v1.29.2), per 2026-12-08; pushed to master, no bump
