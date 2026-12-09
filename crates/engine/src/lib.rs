@@ -1171,6 +1171,80 @@ fn retire_no_fresher_than(queue: &mut Vec<Fetched>, at: Instant) {
 mod tests {
     use super::*;
 
+    fn beat_matched(max_pull: f32) -> BlendConfig {
+        BlendConfig {
+            enabled: true,
+            beat_match: true,
+            max_pull,
+            ..BlendConfig::default()
+        }
+    }
+
+    /// Close tempos get a small pull, in the right direction.
+    #[test]
+    fn a_near_miss_is_pulled_onto_the_outgoing_tempo() {
+        let b = beat_matched(0.06);
+        // 124 has to speed up slightly to become 128.
+        let rate = b.rate_for(Some(128.0), Some(124.0)).expect("within range");
+        assert!((rate - 128.0 / 124.0).abs() < 1e-6, "rate was {rate}");
+        assert!(rate > 1.0, "the slower track should speed up, got {rate}");
+
+        // And the reverse.
+        let rate = b.rate_for(Some(124.0), Some(128.0)).expect("within range");
+        assert!(rate < 1.0, "the faster track should slow down, got {rate}");
+    }
+
+    /// Half time needs no pull at all. Demanding equal numbers would score this as 100% and
+    /// refuse a blend that a DJ would make without touching either deck.
+    #[test]
+    fn half_and_double_time_match_without_a_pull() {
+        let b = beat_matched(0.06);
+        for (out, inc) in [(128.0, 64.0), (64.0, 128.0), (170.0, 85.0)] {
+            let rate = b
+                .rate_for(Some(out), Some(inc))
+                .unwrap_or_else(|| panic!("{out} against {inc} should match"));
+            assert!(
+                (rate - 1.0).abs() < 1e-6,
+                "{out} against {inc} wanted rate {rate}, expected no pull"
+            );
+        }
+    }
+
+    /// Genuinely different tempos are refused, so the blend is skipped rather than made badly.
+    #[test]
+    fn a_real_mismatch_is_refused() {
+        let b = beat_matched(0.06);
+        assert!(b.rate_for(Some(128.0), Some(90.0)).is_none());
+        assert!(b.rate_for(Some(75.0), Some(174.0)).is_none());
+    }
+
+    /// A track we could not measure never gets beat-matched — there is nothing to match to.
+    #[test]
+    fn an_unmeasured_tempo_is_never_matched() {
+        let b = beat_matched(0.16);
+        assert!(b.rate_for(None, Some(120.0)).is_none());
+        assert!(b.rate_for(Some(120.0), None).is_none());
+        assert!(b.rate_for(Some(120.0), Some(0.0)).is_none());
+    }
+
+    /// The range is the setting doing its job: what is refused at ±2% is accepted at ±10%.
+    #[test]
+    fn the_pull_range_decides() {
+        assert!(beat_matched(0.02).rate_for(Some(128.0), Some(120.0)).is_none());
+        assert!(beat_matched(0.10).rate_for(Some(128.0), Some(120.0)).is_some());
+    }
+
+    /// Crossfade-only plays the incoming track at its own speed, whatever the tempos.
+    #[test]
+    fn crossfade_only_never_pulls() {
+        let b = BlendConfig {
+            beat_match: false,
+            ..beat_matched(0.06)
+        };
+        assert_eq!(b.rate_for(Some(128.0), Some(90.0)), Some(1.0));
+        assert_eq!(b.rate_for(None, None), Some(1.0));
+    }
+
     fn fetched(title: &str, at: Instant) -> Fetched {
         Fetched {
             track: Track {

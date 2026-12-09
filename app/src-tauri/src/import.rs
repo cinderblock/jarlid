@@ -56,6 +56,8 @@ pub struct ImportPlan {
     pub notes: Vec<String>,
 }
 
+/// Only the tests read these totals.
+#[cfg(test)]
 impl ImportPlan {
     pub fn stations_to_create(&self) -> usize {
         self.stations

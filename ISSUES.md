@@ -24,8 +24,7 @@ is still open.
 With clippy 1.100, `cargo clippy --all-targets -- -D warnings` fails in both workspaces on
 lints the code was written before: `chunks_exact_to_as_chunks` (`crates/audio/src/player.rs`,
 `prefetch.rs`), `neg_cmp_op_on_partial_ord` (`crates/audio/src/beats.rs`),
-`manual_is_multiple_of`, unnecessary pointer casts (`app/src-tauri/src/lib.rs`), and dead
-`Blend::rate_for` / `can_match` (`app/src-tauri/src/settings.rs`). Reproduce: run it in
+`manual_is_multiple_of`, and unnecessary pointer casts (`app/src-tauri/src/lib.rs`). Reproduce: run it in
 `crates/` or `app/src-tauri/`. Matters because a real new warning is lost among them.
 
 ## WebView2's GPU process hangs and is killed by its watchdog

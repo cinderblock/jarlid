@@ -394,37 +394,6 @@ impl Blend {
     pub fn overlaps(&self) -> bool {
         !matches!(self.mode, BlendMode::Off)
     }
-
-    /// The playback rate to apply to `incoming` so its beats line up with `outgoing`, or `None`
-    /// if that cannot be done within the permitted pull.
-    ///
-    /// **Half and double time count as matched.** A 64 BPM track already lines up with a 128 BPM
-    /// one — every beat of the slower lands on every other beat of the faster — so a DJ would
-    /// mix them without touching the speed of either. Naively demanding equal numbers would call
-    /// that a 100% pull and refuse a blend that needs no pull at all. So the candidates are
-    /// `outgoing · 2ᵏ / incoming` for `k` in −1, 0, 1, and the winner is whichever sits closest
-    /// to 1.0. Doubling the *rate* is never the answer: that would raise the pitch an octave.
-    ///
-    /// `None` for either tempo means we never measured one — a track with no steady pulse, or
-    /// one we have not heard enough of. That is a refusal: a beat-matched blend needs two beats.
-    pub fn rate_for(&self, outgoing: Option<f32>, incoming: Option<f32>) -> Option<f32> {
-        let (Some(out), Some(inc)) = (outgoing, incoming) else {
-            return None;
-        };
-        if out <= 0.0 || inc <= 0.0 {
-            return None;
-        }
-        [0.5, 1.0, 2.0]
-            .into_iter()
-            .map(|octave| out * octave / inc)
-            .filter(|rate| (rate - 1.0).abs() <= self.max_pull())
-            .min_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs()))
-    }
-
-    /// Whether these two tracks can be beat-matched at all.
-    pub fn can_match(&self, outgoing: Option<f32>, incoming: Option<f32>) -> bool {
-        self.rate_for(outgoing, incoming).is_some()
-    }
 }
 
 /// Cached so the update loop can read settings without touching disk every tick.
@@ -514,68 +483,6 @@ pub fn set_settings(app: tauri::AppHandle, settings: Settings) -> Result<Setting
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn blend(max_pull_percent: f32) -> Blend {
-        Blend {
-            mode: BlendMode::BeatMatched,
-            max_pull_percent,
-            ..Blend::default()
-        }
-    }
-
-    /// Close tempos get a small pull, in the right direction.
-    #[test]
-    fn a_near_miss_is_pulled_onto_the_outgoing_tempo() {
-        let b = blend(6.0);
-        // 124 has to speed up slightly to become 128.
-        let rate = b.rate_for(Some(128.0), Some(124.0)).expect("within range");
-        assert!((rate - 128.0 / 124.0).abs() < 1e-6, "rate was {rate}");
-        assert!(rate > 1.0, "the slower track should speed up, got {rate}");
-
-        // And the reverse.
-        let rate = b.rate_for(Some(124.0), Some(128.0)).expect("within range");
-        assert!(rate < 1.0, "the faster track should slow down, got {rate}");
-    }
-
-    /// Half time needs no pull at all. Demanding equal numbers would score this as 100% and
-    /// refuse a blend that a DJ would make without touching either deck.
-    #[test]
-    fn half_and_double_time_match_without_a_pull() {
-        let b = blend(6.0);
-        for (out, inc) in [(128.0, 64.0), (64.0, 128.0), (170.0, 85.0)] {
-            let rate = b
-                .rate_for(Some(out), Some(inc))
-                .unwrap_or_else(|| panic!("{out} against {inc} should match"));
-            assert!(
-                (rate - 1.0).abs() < 1e-6,
-                "{out} against {inc} wanted rate {rate}, expected no pull"
-            );
-        }
-    }
-
-    /// Genuinely different tempos are refused, so the blend is skipped rather than made badly.
-    #[test]
-    fn a_real_mismatch_is_refused() {
-        let b = blend(6.0);
-        assert!(b.rate_for(Some(128.0), Some(90.0)).is_none());
-        assert!(b.rate_for(Some(75.0), Some(174.0)).is_none());
-    }
-
-    /// A track we could not measure never gets beat-matched — there is nothing to match to.
-    #[test]
-    fn an_unmeasured_tempo_is_never_matched() {
-        let b = blend(16.0);
-        assert!(!b.can_match(None, Some(120.0)));
-        assert!(!b.can_match(Some(120.0), None));
-        assert!(!b.can_match(Some(120.0), Some(0.0)));
-    }
-
-    /// The range is the setting doing its job: what is refused at ±2% is accepted at ±10%.
-    #[test]
-    fn the_pull_range_decides() {
-        assert!(blend(2.0).rate_for(Some(128.0), Some(120.0)).is_none());
-        assert!(blend(10.0).rate_for(Some(128.0), Some(120.0)).is_some());
-    }
 
     /// Hand-edited files don't get to blow past a sane pitch-fader range or overlap a whole song.
     #[test]
