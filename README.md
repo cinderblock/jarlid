@@ -188,8 +188,9 @@ anywhere in it.
   When it ends the station carries on with what it had lined up. Only songs saved while on this
   station are listed, because thumbs go to the station playing. Needs Saved songs on; songs saved
   by a version before this one appear once they come round again.
-- **Play it again**: the recently-played strip under the art keeps the last 1,000 songs and
-  scrolls back through all of them, drawing older covers as you get near its end. Click a cover
+- **Play it again**: the recently-played strip under the art keeps the last 1,000 songs as a
+  Cover Flow, the newest in front with the older ones stacked behind it. Point along it to thumb
+  through the covers, and turn the wheel (or drag, on a touch screen) to go further back. Click a cover
   for its card: a song saved on this computer has a Play button there. A song saved on another
   station offers both **Play here**, which keeps the station playing and what it had lined up,
   and **Play on** *that station*, which switches to it first. Either way its thumbs go to the

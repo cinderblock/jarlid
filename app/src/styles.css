@@ -1130,29 +1130,34 @@ body.remote #remote-vol-wrap {
 }
 
 /* ---- recently-played gallery ---- */
+/* A Cover Flow laid out by main.ts (flowLayout), not a scroller: each cover is placed and turned
+   by an inline transform, so nothing here positions one along the strip. */
 #history {
-  display: flex;
-  gap: 10px;
+  position: relative;
+  /* A cover (54px) and room above and below it for the focused one to grow (COVER_TOP). */
+  height: 74px;
   /* width is the art's, set alongside .art-wrap and .progress */
   margin-top: 22px;
-  overflow-x: auto;
-  overflow-y: visible;
-  scrollbar-width: none;
-  padding: 10px 2px;
-  scroll-snap-type: x proximity;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
-}
-#history::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
+  /* Horizontal drags are the strip's own (they move it), vertical ones still scroll the page. */
+  touch-action: pan-y;
+  /* The edge fade. FLOW_INSET in main.ts keeps a focused cover clear of it. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 #history:empty {
   display: none;
 }
 .hist-wrap {
-  flex: 0 0 auto;
-  scroll-snap-align: center;
-  /* transform/opacity/z-index are scroll-driven (coverflow) via inline style */
+  position: absolute;
+  left: 0;
+  top: 10px;
+  will-change: transform;
+  /* transform/opacity/z-index are set by the layout via inline style */
+}
+/* Too far from the focus to be on the strip. */
+.hist-wrap.off {
+  visibility: hidden;
 }
 .hist-item {
   width: 54px;
@@ -1160,12 +1165,8 @@ body.remote #remote-vol-wrap {
   border-radius: 8px;
   object-fit: cover;
   display: block;
-  transition: transform 0.15s;
   cursor: pointer;
   box-shadow: 0 6px 16px var(--sh-soft);
-}
-.hist-item:hover {
-  transform: scale(1.4);
 }
 /* The song that just ended, flying from the big art down into the strip. Placed, sized and
    tilted by the Web Animations API in main.ts (flyArtTo); this is only what never changes. */
@@ -1177,6 +1178,7 @@ body.remote #remote-vol-wrap {
   z-index: 3;
   pointer-events: none;
   transform-origin: 50% 50%;
+  will-change: transform, opacity;
 }
 
 /* ---- lyrics ---- */

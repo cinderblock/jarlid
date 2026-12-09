@@ -17,6 +17,7 @@ import { dropLabels, splitSections, timedHeads } from "./sections";
 import { fillMarked, fillWords } from "./draft-marks";
 import { wordTimesFor } from "./edit-lines";
 import { RECENTS_ORDER_CHANGED, recentsOrder } from "./recents";
+import { COVER, FLOW_PERSPECTIVE, FLOW_STACK, flowPose, pointerFocus, poseTransform } from "./coverflow";
 import * as visualizer from "./visualizer";
 import * as stationStats from "./station-stats";
 import * as findSong from "./find-song";
@@ -978,12 +979,13 @@ function attachTip(el: HTMLElement, text: () => string) {
 let topIsPlaying = true;
 /** Where in `history` the strip starts. */
 const stripStart = () => (topIsPlaying ? 1 : 0);
-/** How many covers are on the strip: `drawn` entries of `history` from {@link stripStart}. */
-let drawn = 0;
+/** The covers on the strip, newest first: `covers[j]` is `history[stripStart() + j]`. */
+let covers: HTMLElement[] = [];
 
 function cover(h: HistItem) {
   const wrap = document.createElement("div");
-  wrap.className = "hist-wrap";
+  // Off the strip until the layout places it.
+  wrap.className = "hist-wrap off";
   const img = new Image();
   img.src = h.art;
   img.className = "hist-item";
@@ -995,148 +997,220 @@ function cover(h: HistItem) {
 }
 
 /**
- * Draw the strip, newest end first.
+ * Draw the strip from scratch, resting on the newest cover.
  *
  * `history` is always newest-first; only the direction it is laid out in changes,
  * so the setting can be flipped any number of times without touching the list.
  *
- * The scroll position is part of the answer, not an afterthought. The strip is
- * wider than its column, so whichever end the newest track is at has to be the end
- * that is actually on screen — with the newest on the left that was `scrollLeft: 0`
- * and happened for free, which is exactly why it was never written down.
- *
- * Only the newest few are drawn here; {@link drawOlder} adds the rest as they are
- * scrolled towards, so a thousand-song history costs nothing until it is looked at.
+ * Only the newest few are drawn here; {@link drawOlder} adds the rest as the strip
+ * nears them, so a thousand-song history costs nothing until it is looked at.
  */
 function renderHistory() {
   histEl.innerHTML = "";
-  drawn = 0;
+  covers = [];
+  flowBase = 0;
+  flowFocus = 0;
+  stripWidth = 0;
   drawOlder();
-  showNewestEnd();
-  requestAnimationFrame(coverflow);
+  flowKick();
 }
 
-/**
- * Add the next {@link STRIP_CHUNK} older covers at the strip's old end.
- *
- * With the newest on the right the old end is the left, and covers added there push
- * everything already drawn rightwards: the scroll position moves by exactly the width
- * added, so what was on screen stays on screen.
- */
+/** Add the next {@link STRIP_CHUNK} older covers. */
 function drawOlder() {
-  const from = stripStart() + drawn;
+  const from = stripStart() + covers.length;
   const batch = history.slice(from, from + STRIP_CHUNK);
-  if (!batch.length) return;
-  drawn += batch.length;
-  if (recentsOrder() === "newestLeft") {
-    for (const h of batch) histEl.appendChild(cover(h));
-    return;
+  for (const h of batch) {
+    const el = cover(h);
+    histEl.appendChild(el);
+    covers.push(el);
   }
-  const before = histEl.scrollWidth;
-  const at = histEl.scrollLeft;
-  const frag = document.createDocumentFragment();
-  for (const h of [...batch].reverse()) frag.appendChild(cover(h));
-  histEl.prepend(frag);
-  histEl.scrollLeft = at + (histEl.scrollWidth - before);
-}
-
-/** Within a few covers of the oldest one drawn, draw more. */
-function nearOldEnd() {
-  if (stripStart() + drawn >= history.length || histEl.clientWidth === 0) return false;
-  const fromOld =
-    recentsOrder() === "newestLeft"
-      ? histEl.scrollWidth - histEl.clientWidth - histEl.scrollLeft
-      : histEl.scrollLeft;
-  return fromOld < histEl.clientWidth;
-}
-
-/** Whether the strip is showing its newest cover, give or take one. */
-function atNewestEnd() {
-  // Not laid out yet (the player is still hidden): showPlayer() parks it at the newest end.
-  if (histEl.clientWidth === 0) return true;
-  const fromNew =
-    recentsOrder() === "newestLeft"
-      ? histEl.scrollLeft
-      : histEl.scrollWidth - histEl.clientWidth - histEl.scrollLeft;
-  return fromNew < 64;
 }
 
 /**
- * Park the strip at the end the newest track is on.
+ * Reveal the player.
  *
- * The covers are a fixed 54px in CSS, so `scrollWidth` is right as soon as the strip
- * has been laid out at all — but at first render it has not been, because the whole
- * player is still `hidden` until a track arrives, and scrolling a zero-width element
- * does nothing and reports no error. That left the strip showing the *oldest* end on
- * startup: the first render's park was silently lost, and the next render only comes
- * with a *new* song, which never arrives when playback resumes on the track already
- * at the top of the list.
- *
- * Hence `showPlayer()` rather than a `ResizeObserver` on the strip: observing an
- * element that only gains a box because an ancestor stopped being `display: none`
- * never delivered a callback at all here, not even the initial one.
- */
-function showNewestEnd() {
-  if (histEl.clientWidth === 0) return;
-  histEl.scrollLeft = recentsOrder() === "newestLeft" ? 0 : histEl.scrollWidth;
-}
-
-/**
- * Reveal the player, and put the recently-played strip the right way round.
- *
- * The strip can only be positioned once it has a width, and this is the moment it
- * gets one — so the two belong together rather than being two things a future
- * caller has to remember to do in order.
+ * The strip is laid out against its own width, which it only has from this moment: the whole
+ * player is `hidden` until a track arrives. A `ResizeObserver` on the strip would be the obvious
+ * way to hear about that, but observing an element that only gains a box because an ancestor
+ * stopped being `display: none` never delivered a callback at all here, not even the initial one.
  */
 function showPlayer() {
-  // Only on the reveal itself. This runs for every song, and parking then would pull
-  // someone scrolled back through the history to the newest end each time a song changed.
-  const revealing = player.hidden;
   player.hidden = false;
-  if (revealing) showNewestEnd();
+  flowKick();
   // The top bar's room is the lyrics column, which has only just got a box.
   fitTopbar();
 }
 
-// Cover-Flow-style perspective: items tilt away from the strip's center as
-// they approach the edges (the wrap gets the scroll-driven transform so the
-// image's own hover zoom still works).
+// ---- Cover Flow ----
 //
-// Only the covers in or near view are touched. The strip can hold hundreds, and measuring
-// each one every scroll frame is what would make it stutter; off-screen covers keep their
-// last transform until they come back into view, when the next frame corrects it. The
-// covers are evenly spaced, so which ones are in view follows from the scroll offset.
-function coverflow() {
-  const rect = histEl.getBoundingClientRect();
-  if (rect.width === 0) return;
-  const items = histEl.children as HTMLCollectionOf<HTMLElement>;
-  if (!items.length) return;
-  const step = items.length > 1 ? items[1].offsetLeft - items[0].offsetLeft || 64 : 64;
-  const first = Math.max(0, Math.floor(histEl.scrollLeft / step) - 2);
-  const last = Math.min(items.length - 1, Math.ceil((histEl.scrollLeft + rect.width) / step) + 2);
-  const cx = rect.left + rect.width / 2;
-  // Reads first, then writes, so the frame lays out once. A transform about the centre
-  // leaves a cover's centre where it was, so measuring a tilted one is still exact.
-  const centres: number[] = [];
-  for (let i = first; i <= last; i++) {
-    const r = items[i].getBoundingClientRect();
-    centres.push(r.left + r.width / 2);
-  }
-  for (let i = first; i <= last; i++) {
-    const el = items[i];
-    const d = Math.max(-1, Math.min(1, (centres[i - first] - cx) / (rect.width / 2)));
-    el.style.transform = `perspective(420px) rotateY(${(-d * 32).toFixed(1)}deg) scale(${(
-      1 - Math.abs(d) * 0.16
-    ).toFixed(3)})`;
-    el.style.opacity = (1 - Math.abs(d) * 0.45).toFixed(2);
-    el.style.zIndex = String(100 - Math.round(Math.abs(d) * 50));
-  }
+// The strip is laid out by hand rather than scrolled: every cover is absolutely placed and
+// moved with a transform, so each frame is only transform writes, which the compositor applies
+// without laying out or repainting anything. The arithmetic is in coverflow.ts.
+//
+// At rest the focus is the newest cover (or, scrolled back with the wheel or a drag, the one
+// scrolled to), parked at the newest end with the older covers stacked away behind it. With a
+// mouse over the strip, the cover it points at is the focus instead.
+
+/** Where a cover's top sits in the strip: room above and below for the focus to grow. */
+const COVER_TOP = 10;
+/** How far in from either end a focused cover's centre may be: half a cover, plus the edge fade. */
+const FLOW_INSET = COVER / 2 + 18;
+/** How quickly the strip catches up with where it should be: the time to cover ~63% of the way. */
+const FLOW_EASE_MS = 110;
+/** Wheel travel, in px, that moves the strip one cover. */
+const WHEEL_PER_COVER = 50;
+/** Finger travel, in px, that moves the strip one cover: the stacked covers' spacing. */
+const DRAG_PER_COVER = FLOW_STACK;
+
+let stripWidth = 0;
+/** The focused cover, as an index into {@link covers}: fractional while the strip moves. */
+let flowFocus = 0;
+/** Where the focused cover's centre is, px from the strip's left edge. */
+let flowAnchor = 0;
+/** The cover focused at rest: 0 is the newest, more is scrolled back. */
+let flowBase = 0;
+/** The mouse, px from the strip's left edge, while it is over the strip. */
+let flowPointer: number | null = null;
+let flowFrame = 0;
+let flowLast = 0;
+/** The covers placed on the strip last frame: the rest are hidden. */
+let flowShown = new Set<HTMLElement>();
+
+const olderDir = (): 1 | -1 => (recentsOrder() === "newestLeft" ? 1 : -1);
+const restAnchor = () => (olderDir() > 0 ? FLOW_INSET : stripWidth - FLOW_INSET);
+
+/** Where the strip is headed: the cover to focus, and where. */
+function flowTarget(): { focus: number; at: number } {
+  const last = Math.max(0, covers.length - 1);
+  const rest = restAnchor();
+  const base = Math.min(flowBase, last);
+  if (flowPointer === null) return { focus: base, at: rest };
+  const t = pointerFocus(flowPointer, rest, olderDir(), base, last);
+  return { focus: t.focus, at: Math.max(FLOW_INSET, Math.min(stripWidth - FLOW_INSET, t.at)) };
 }
-histEl.addEventListener("scroll", () => {
-  if (nearOldEnd()) drawOlder();
+
+/** Start the strip moving towards {@link flowTarget}, if it is not already. */
+function flowKick() {
+  if (flowFrame) return;
+  flowLast = performance.now();
+  flowFrame = requestAnimationFrame(flowStep);
+}
+
+function flowStep(now: number) {
+  flowFrame = 0;
+  const width = histEl.clientWidth;
+  if (width === 0) {
+    // Hidden: whatever shows it again kicks it, and it is laid out afresh then.
+    stripWidth = 0;
+    return;
+  }
+  // First shown, resized, or redrawn: there is nothing on screen to move from.
+  const snap = width !== stripWidth;
+  stripWidth = width;
+  const target = flowTarget();
+  if (snap) {
+    flowFocus = target.focus;
+    flowAnchor = target.at;
+  } else {
+    const dt = Math.min(now - flowLast, 64);
+    const ease = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / FLOW_EASE_MS);
+    flowFocus += (target.focus - flowFocus) * ease;
+    flowAnchor += (target.at - flowAnchor) * ease;
+    if (Math.abs(target.focus - flowFocus) < 0.002 && Math.abs(target.at - flowAnchor) < 0.05) {
+      flowFocus = target.focus;
+      flowAnchor = target.at;
+    }
+  }
+  flowLast = now;
+  flowLayout();
+  if (flowFocus !== target.focus || flowAnchor !== target.at) flowFrame = requestAnimationFrame(flowStep);
+}
+
+/** Place the covers within reach of the focus, and hide the rest. Writes only. */
+function flowLayout() {
+  // Further than this from the focus, a cover is off the strip whichever side it is on.
+  const reach = 2 + (stripWidth + COVER) / FLOW_STACK;
+  if (flowFocus + reach >= covers.length && stripStart() + covers.length < history.length) drawOlder();
+  const dir = olderDir();
+  const first = Math.max(0, Math.floor(flowFocus - reach));
+  const last = Math.min(covers.length - 1, Math.ceil(flowFocus + reach));
+  const shown = new Set<HTMLElement>();
+  for (let j = first; j <= last; j++) {
+    const el = covers[j];
+    const p = flowPose(j - flowFocus, dir);
+    el.style.transform = poseTransform(p, flowAnchor + p.x);
+    el.style.opacity = p.opacity.toFixed(3);
+    el.style.zIndex = String(p.z);
+    if (!flowShown.has(el)) el.classList.remove("off");
+    shown.add(el);
+  }
+  for (const el of flowShown) if (!shown.has(el)) el.classList.add("off");
+  flowShown = shown;
+}
+
+histEl.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
+  flowPointer = e.clientX - histEl.getBoundingClientRect().left;
+  flowKick();
 });
-histEl.addEventListener("scroll", () => requestAnimationFrame(coverflow));
-window.addEventListener("resize", () => requestAnimationFrame(coverflow));
+histEl.addEventListener("pointerleave", (e) => {
+  if (e.pointerType === "touch") return;
+  flowPointer = null;
+  flowKick();
+});
+
+/** Move the resting focus `n` covers older (or newer, for negative `n`). */
+function flowScrollBy(n: number) {
+  const next = Math.max(0, Math.min(covers.length - 1, flowBase + n));
+  if (next === flowBase) return;
+  flowBase = next;
+  flowKick();
+}
+
+// The wheel thumbs through the covers, either way it is turned. Vertical travel moves the strip
+// as a horizontal scroll would: down is rightwards.
+let wheelTravel = 0;
+histEl.addEventListener(
+  "wheel",
+  (e) => {
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!d) return;
+    e.preventDefault();
+    const unit =
+      e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? stripWidth : 1;
+    wheelTravel += d * unit;
+    const n = Math.trunc(wheelTravel / WHEEL_PER_COVER);
+    if (!n) return;
+    wheelTravel -= n * WHEEL_PER_COVER;
+    flowScrollBy(n * olderDir());
+  },
+  { passive: false }
+);
+
+// A finger drags the covers along. A tap is left alone, to open the cover tapped.
+let drag: { id: number; x: number; base: number; moved: boolean } | null = null;
+histEl.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "touch") return;
+  drag = { id: e.pointerId, x: e.clientX, base: flowBase, moved: false };
+});
+histEl.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 8) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    histEl.setPointerCapture(e.pointerId);
+  }
+  // The covers follow the finger: dragging towards the old end brings newer covers in.
+  flowScrollBy(drag.base - Math.round((olderDir() * dx) / DRAG_PER_COVER) - flowBase);
+});
+const endDrag = (e: PointerEvent) => {
+  if (drag && e.pointerId === drag.id) drag = null;
+};
+histEl.addEventListener("pointerup", endDrag);
+histEl.addEventListener("pointercancel", endDrag);
+
+window.addEventListener("resize", flowKick);
 // Turning the strip round is a redraw, not a reload — the setting is judged by
 // looking at the strip while the page is open.
 window.addEventListener(RECENTS_ORDER_CHANGED, () => renderHistory());
@@ -1197,77 +1271,40 @@ function pushHistory(np: NowPlaying, prevKey: string) {
   if (outgoing) addNewestCover(outgoing, prevKey);
   topIsPlaying = true;
   // The history is capped, so the song that just fell off the end leaves the strip too.
-  // Taken from the old end, which is off screen for anyone not scrolled all the way back.
   const room = history.length - stripStart();
-  if (drawn > room) {
-    const newestLeft = recentsOrder() === "newestLeft";
-    const old = newestLeft ? histEl.lastElementChild : histEl.firstElementChild;
-    if (old) {
-      const before = histEl.scrollWidth;
-      const at = histEl.scrollLeft;
-      old.remove();
-      if (!newestLeft) histEl.scrollLeft = at - (before - histEl.scrollWidth);
-    }
-    drawn = room;
-  }
-  requestAnimationFrame(coverflow);
+  while (covers.length > room) covers.pop()?.remove();
+  flowBase = Math.min(flowBase, Math.max(0, covers.length - 1));
+  flowKick();
 }
 
 /**
  * One cover at the strip's newest end, rather than a redraw: someone scrolled back through the
- * history is left where they are, and someone watching the newest end keeps seeing it — and
- * sees it arrive, flying down from the big art when that is where it was just showing.
+ * history, or pointing at a cover, is left where they are, and someone watching the newest end
+ * sees the strip make room for it — and sees it arrive, flying down from the big art when that
+ * is where it was just showing.
  */
 function addNewestCover(h: HistItem, prevKey: string) {
-  const follow = atNewestEnd();
+  const follow = flowPointer === null && flowBase === 0;
   const el = cover(h);
-  const newestLeft = recentsOrder() === "newestLeft";
-  const at = histEl.scrollLeft;
-  if (newestLeft) {
-    const before = histEl.scrollWidth;
-    histEl.prepend(el);
-    if (!follow) histEl.scrollLeft = at + (histEl.scrollWidth - before);
-  } else {
-    histEl.appendChild(el);
-  }
-  drawn++;
-  const flies =
-    follow && histEl.clientWidth > 0 && prevKey === `${h.title}|${h.artist}` && !reducedMotion.matches;
-  if (!flies) {
-    if (follow) showNewestEnd();
-    requestAnimationFrame(coverflow);
-    return;
-  }
-  // Where the cover will sit once the strip has made room for it: parked at the newest end,
-  // tilted as the coverflow tilts it there. Measured there, then put back, so the strip can
-  // slide over to it while the cover is in the air.
-  showNewestEnd();
-  const to = histEl.scrollLeft;
-  coverflow();
-  const tilt = el.style.transform;
-  const fade = el.style.opacity;
-  el.style.transform = "none";
-  const img = el.firstElementChild as HTMLElement;
-  const box = img.getBoundingClientRect();
-  el.style.transform = tilt;
-  histEl.scrollLeft = at;
-  coverflow();
-  if (to !== at) histEl.scrollTo({ left: to, behavior: "smooth" });
-  flyArtTo(img, box, tilt, fade);
+  histEl.appendChild(el);
+  covers.unshift(el);
+  // Every cover already on the strip is one further from the newest now. The strip stays where
+  // it is, and then — at rest on the newest — slides over to the new one.
+  flowFocus += 1;
+  if (!follow) flowBase = Math.min(flowBase + 1, covers.length - 1);
+  if (follow && stripWidth > 0 && prevKey === `${h.title}|${h.artist}` && !reducedMotion.matches) flyArtTo(el);
+  flowKick();
 }
 
 /** Take the newest cover back off the strip: it turned out to be the song playing. */
 function dropNewestCover() {
-  if (!drawn) return;
-  const newestLeft = recentsOrder() === "newestLeft";
-  const el = newestLeft ? histEl.firstElementChild : histEl.lastElementChild;
+  const el = covers.shift();
   if (!el) return;
-  const before = histEl.scrollWidth;
-  const at = histEl.scrollLeft;
   el.remove();
-  drawn--;
-  if (newestLeft) histEl.scrollLeft = at - (before - histEl.scrollWidth);
-  requestAnimationFrame(coverflow);
+  flowShown.delete(el);
+  flowFocus = Math.max(0, flowFocus - 1);
+  flowBase = Math.max(0, flowBase - 1);
+  flowKick();
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -1275,62 +1312,92 @@ const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 /** How long the outgoing cover takes to fly from the big art down into the strip. */
 const ART_FLIGHT_MS = 700;
 
+/** Every px length in a CSS value (a radius, a shadow list) multiplied by `by`. */
+const scalePx = (value: string, by: number) =>
+  value.replace(/(-?\d*\.?\d+)px/g, (_, n: string) => `${(Number(n) * by).toFixed(3)}px`);
+
 /**
  * Fly the big art down into the strip as the song it belongs to ends.
  *
  * A copy of the art does the flying, so the art itself is free to fade out and take the new
  * song's cover as soon as that has loaded ({@link setArt}). The cover waiting in the strip is
- * hidden until the copy lands on it, and the copy lands already tilted and faded the way the
- * coverflow has that cover, so the hand-over does not show.
+ * hidden until the copy lands on it, and the copy lands already turned, sized and faded the way
+ * the strip will have that cover once it has made room for it, so the hand-over does not show.
  *
- * `box` is the cover's untilted place on screen; `tilt` and `fade` are its coverflow transform
- * and opacity there.
+ * The copy stays the art's size and is moved and shrunk by a transform alone, so the flight runs
+ * on the compositor and stays smooth however busy the page is as the new song loads. Sizing it
+ * with `left`/`top`/`width`/`height` instead laid the page out on every frame, and stuttered.
+ * Its corners and shadow are a separate animation: they cannot run on the compositor, and in
+ * the same animation they would keep the transform off it too.
  */
-function flyArtTo(target: HTMLElement, box: DOMRect, tilt: string, fade: string) {
+function flyArtTo(wrap: HTMLElement) {
   const from = artEl.getBoundingClientRect();
   if (!artEl.currentSrc || from.width === 0) return;
+  const img = wrap.firstElementChild as HTMLElement;
   const artStyle = getComputedStyle(artEl);
-  const coverStyle = getComputedStyle(target);
+  const coverStyle = getComputedStyle(img);
+  const strip = histEl.getBoundingClientRect();
+  // Where the cover lands: where the strip is headed, not where it is now.
+  const land = flowTarget();
+  const pose = flowPose(0 - land.focus, olderDir());
+  const k = COVER / from.width;
+  const dx = strip.left + histEl.clientLeft + land.at + pose.x - (from.left + from.width / 2);
+  const dy = strip.top + histEl.clientTop + COVER_TOP + COVER / 2 - (from.top + from.height / 2);
+  // The cover's own transform, rewritten for something 1/k its size: every length in it is
+  // divided by k, and the leading scale(k) brings the whole back down to the cover's size.
+  const tail = (turn: number, depth: number, scale: number) =>
+    `perspective(${FLOW_PERSPECTIVE / k}px) translateZ(${depth / k}px) rotateY(${turn}deg) scale(${scale})`;
+
   const ghost = new Image();
   ghost.src = artEl.currentSrc;
   ghost.alt = "";
   ghost.className = "art-flight";
-  document.body.appendChild(ghost);
-
-  target.style.visibility = "hidden";
-  hideArtForNextSong();
-
-  const anim = ghost.animate(
-    [
-      {
-        left: `${from.left}px`,
-        top: `${from.top}px`,
-        width: `${from.width}px`,
-        height: `${from.height}px`,
-        borderRadius: artStyle.borderRadius,
-        boxShadow: artStyle.boxShadow,
-        transform: "none",
-        opacity: 1,
-      },
-      {
-        left: `${box.left}px`,
-        top: `${box.top}px`,
-        width: `${box.width}px`,
-        height: `${box.height}px`,
-        borderRadius: coverStyle.borderRadius,
-        boxShadow: coverStyle.boxShadow,
-        transform: tilt || "none",
-        opacity: Number(fade || 1),
-      },
-    ],
-    { duration: ART_FLIGHT_MS, easing: "cubic-bezier(0.55, 0, 0.25, 1)", fill: "forwards" }
-  );
-  const land = () => {
-    target.style.visibility = "";
-    ghost.remove();
-  };
-  anim.onfinish = land;
-  anim.oncancel = land;
+  Object.assign(ghost.style, {
+    left: `${from.left}px`,
+    top: `${from.top}px`,
+    width: `${from.width}px`,
+    height: `${from.height}px`,
+    borderRadius: artStyle.borderRadius,
+    boxShadow: artStyle.boxShadow,
+  });
+  wrap.style.visibility = "hidden";
+  // Decoded before it is shown, so the first frame of the flight is not spent decoding it. The
+  // art stays up meanwhile; it is the same picture.
+  ghost
+    .decode()
+    .catch(() => {})
+    .then(() => {
+      document.body.appendChild(ghost);
+      hideArtForNextSong();
+      const timing: KeyframeAnimationOptions = {
+        duration: ART_FLIGHT_MS,
+        easing: "cubic-bezier(0.55, 0, 0.25, 1)",
+        fill: "forwards",
+      };
+      const flight = ghost.animate(
+        [
+          { transform: `translate(0px, 0px) scale(1) ${tail(0, 0, 1)}`, opacity: 1 },
+          {
+            transform: `translate(${dx}px, ${dy}px) scale(${k}) ${tail(pose.turn, pose.depth, pose.scale)}`,
+            opacity: pose.opacity,
+          },
+        ],
+        timing
+      );
+      ghost.animate(
+        [
+          { borderRadius: artStyle.borderRadius, boxShadow: artStyle.boxShadow },
+          { borderRadius: scalePx(coverStyle.borderRadius, 1 / k), boxShadow: scalePx(coverStyle.boxShadow, 1 / k) },
+        ],
+        timing
+      );
+      const landed = () => {
+        wrap.style.visibility = "";
+        ghost.remove();
+      };
+      flight.onfinish = landed;
+      flight.oncancel = landed;
+    });
 }
 
 renderHistory();
@@ -1340,17 +1407,6 @@ renderHistory();
   const offKeys = Object.keys(localStorage).filter((k) => k.startsWith("syncoff:"));
   if (offKeys.length > 500) offKeys.forEach((k) => localStorage.removeItem(k));
 }
-// vertical wheel scrolls the strip horizontally
-histEl.addEventListener(
-  "wheel",
-  (e) => {
-    if (e.deltaY) {
-      histEl.scrollLeft += e.deltaY;
-      e.preventDefault();
-    }
-  },
-  { passive: false }
-);
 
 // Preload art off-screen, then fade it in — avoids broken-image flashes and
 // softens the stale-art-then-correct-art swap Pandora's DOM produces on load.
@@ -2889,9 +2945,9 @@ function setRemoteMode(want: boolean) {
   remoteMode = want;
   document.body.classList.toggle("remote", remoteMode);
   refreshVisualizer();
-  // The strip is `display: none` in remote mode, which forgets its scroll position; coming
-  // back it has to be parked again, as on the player's first reveal.
-  if (!remoteMode) showNewestEnd();
+  // The strip is `display: none` in remote mode, and has no width to be laid out against until
+  // it is back.
+  if (!remoteMode) flowKick();
   currentKey = ""; // force full re-render for the new source
   miniHeld = false; // the mini now shows the other source
   if (remoteMode && remote) {
