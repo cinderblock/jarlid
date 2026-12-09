@@ -24,5 +24,6 @@ wouldn't provide it (Error: no GPU adapter)" while the visualizer's own window d
 ## Progress
 
 - [x] Fix in `app/src/visualizer-render.ts`; tsc and bun test (127) pass
+- [x] Shipped in v1.29.2 (2026-12-08 5:40 PM PST): https://github.com/cinderblock/jarlid/releases/tag/v1.29.2
 - [ ] Seen recovering in the running app after a GPU process reset (not reproduced here)
 - [ ] Why the GPU process hangs: `ISSUES.md`, not this plan
