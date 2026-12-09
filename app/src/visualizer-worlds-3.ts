@@ -40,7 +40,9 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     if (p.y > base_y + 0.7) { continue; }
 
     let x_u = clamp(p.x * 0.36 + 0.5, 0.0, 1.0);
-    let b_wave = band_at(fract(x_u * 0.85 + depth * 0.25));
+    // Mirrored past 1 rather than wrapped, so the band (and the crest) has no seam.
+    let b_x = x_u * 0.85 + depth * 0.25;
+    let b_wave = band_at(1.0 - abs(1.0 - b_x));
     let w_id = fi - floor(bz * 0.38);
     let swell =
       sin(p.x * (3.2 + depth * 3.5) + t * (1.2 + depth * 0.8) + w_id * 1.3) * (0.045 + 0.045 * bass) +
