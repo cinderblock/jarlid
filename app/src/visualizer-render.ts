@@ -2,25 +2,24 @@
 // The visualizer's renderer, for any canvas: the lyrics pane, behind the main window, or the
 // visualizer's own window (visualizer.ts and visualizer-window.ts place them).
 //
-// The page has no audio of its own (Rust decodes and plays it), so the spectrum and waveform
-// are measured in Rust (visualizer.rs) from what the speaker is playing. Each animation frame
-// asks for the next one as raw floats, the way a Web Audio page polls its analyser: frames come
-// at the display's rate, and stop with the drawing when the window is hidden or minimised.
+// The page has no audio of its own (Rust decodes and plays it), so the 64-band FFT spectrum and
+// 256-point waveform are measured in Rust (visualizer.rs) from what the speaker is playing. Each
+// animation frame asks for the next one as raw floats, the way a Web Audio page polls its
+// analyser: frames come at the display's rate, and stop with the drawing when the window is
+// hidden or minimised.
 //
-// Drawn with WebGPU as a feedback loop, the way MilkDrop and the old iTunes visualizer drew:
-// each frame starts from the last one, zoomed, turned and rippled a little, its colours shifted
-// and fading, and the waveform is drawn into it fresh. What the song did a moment ago streams
-// away from the centre in trails. How it zooms, turns and ripples, and how the wave is drawn,
-// is a "scene"; every so often, on a beat, the picture drifts into a new one.
+// Drawn with WebGPU across 12 distinct procedural, 3D raymarched, fractal, fluid, spectrum,
+// particle, and multi-mode feedback worlds (visualizer-shaders.ts & visualizer-scenes.ts).
+// Feedback trails stay capped at 720p while analytic worlds and 3D particles render crisp at
+// native display resolution.
 //
 // If WebGPU won't start, the view says so rather than quietly showing nothing, and keeps asking
 // while it is shown: a refusal is often only until the GPU process has finished restarting.
 
 import { invoke } from "@tauri-apps/api/core";
-import { Scenes } from "./visualizer-scenes";
+import { Scenes, type Scene } from "./visualizer-scenes";
+import { BANDS, PARTICLE_COUNT, SHADER, WAVE } from "./visualizer-shaders";
 
-const BANDS = 64;
-const WAVE = 256;
 /** Per frame from Rust (visualizer.rs): the bands, the level, the low end, the onset pulse,
  *  then the waveform. */
 const FRAME_LEN = BANDS + 3 + WAVE;
@@ -50,16 +49,19 @@ function pull() {
 /** The feedback image: two textures, each frame drawn into one from the other. */
 const FEEDBACK_FORMAT: GPUTextureFormat = "rgba16float";
 /** The feedback image's most pixels, about 1280 × 720; the present pass scales it to the
- *  canvas. The trails are soft anyway, and a full window at full resolution moved four times the
- *  memory every frame for no visible gain. */
+ *  canvas while rendering native-resolution procedural worlds and crisp particles on top. */
 const FEEDBACK_MAX_PX = 1280 * 720;
 
 interface Core {
   device: GPUDevice;
   format: GPUTextureFormat;
+  texLayout: GPUBindGroupLayout;
+  dataLayout: GPUBindGroupLayout;
   warp: GPURenderPipeline;
   wave: GPURenderPipeline;
+  partFb: GPURenderPipeline;
   present: GPURenderPipeline;
+  partScreen: GPURenderPipeline;
   sampler: GPUSampler;
 }
 
@@ -99,17 +101,43 @@ async function initCore(): Promise<Core> {
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
   const module = device.createShaderModule({ code: SHADER });
+  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+
+  const texLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: both, buffer: { type: "uniform" } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+      { binding: 3, visibility: both, buffer: { type: "read-only-storage" } },
+      { binding: 4, visibility: both, buffer: { type: "read-only-storage" } },
+      { binding: 5, visibility: both, buffer: { type: "read-only-storage" } },
+    ],
+  });
+  const dataLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: both, buffer: { type: "uniform" } },
+      { binding: 3, visibility: both, buffer: { type: "read-only-storage" } },
+      { binding: 4, visibility: both, buffer: { type: "read-only-storage" } },
+      { binding: 5, visibility: both, buffer: { type: "read-only-storage" } },
+    ],
+  });
+
+  const texPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [texLayout] });
+  const dataPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [dataLayout] });
   const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
+
   return {
     device,
     format,
+    texLayout,
+    dataLayout,
     warp: device.createRenderPipeline({
-      layout: "auto",
+      layout: texPipeLayout,
       vertex: { module, entryPoint: "full_vs" },
       fragment: { module, entryPoint: "warp_fs", targets: [{ format: FEEDBACK_FORMAT }] },
     }),
     wave: device.createRenderPipeline({
-      layout: "auto",
+      layout: dataPipeLayout,
       vertex: { module, entryPoint: "wave_vs" },
       fragment: {
         module,
@@ -118,10 +146,28 @@ async function initCore(): Promise<Core> {
       },
       primitive: { topology: "triangle-strip" },
     }),
+    partFb: device.createRenderPipeline({
+      layout: dataPipeLayout,
+      vertex: { module, entryPoint: "part_fb_vs" },
+      fragment: {
+        module,
+        entryPoint: "part_fb_fs",
+        targets: [{ format: FEEDBACK_FORMAT, blend: { color: add, alpha: add } }],
+      },
+    }),
     present: device.createRenderPipeline({
-      layout: "auto",
+      layout: texPipeLayout,
       vertex: { module, entryPoint: "full_vs" },
       fragment: { module, entryPoint: "present_fs", targets: [{ format }] },
+    }),
+    partScreen: device.createRenderPipeline({
+      layout: dataPipeLayout,
+      vertex: { module, entryPoint: "part_screen_vs" },
+      fragment: {
+        module,
+        entryPoint: "part_screen_fs",
+        targets: [{ format, blend: { color: add, alpha: add } }],
+      },
     }),
     sampler: device.createSampler({
       magFilter: "linear",
@@ -143,24 +189,27 @@ async function initCore(): Promise<Core> {
  */
 export type Backdrop = "pane" | "behind" | "screen";
 
-/** The uniform block; see `struct U` in the shader. */
-const U_FLOATS = 24;
+/** The uniform block: 13 vec4f slots = 52 floats (208 bytes). See `struct U` in visualizer-shaders.ts. */
+const U_FLOATS = 52;
 
 interface Target {
   c: Core;
   context: GPUCanvasContext;
   uniforms: GPUBuffer;
   waveBuf: GPUBuffer;
-  waveBind: GPUBindGroup;
+  bandsBuf: GPUBuffer;
+  peaksBuf: GPUBuffer;
+  dataBind: GPUBindGroup;
   frames: {
     size: [number, number];
     tex: GPUTexture[];
     views: GPUTextureView[];
-    warpBind: GPUBindGroup[];
-    presentBind: GPUBindGroup[];
+    texBind: GPUBindGroup[];
   } | null;
   /** Which of the two textures holds the last frame. */
   cur: number;
+  /** Whether the feedback textures hold non-black trails that should clear when unused. */
+  feedbackDirty: boolean;
 }
 
 export class VisualizerView {
@@ -172,10 +221,16 @@ export class VisualizerView {
   private retryMs = RETRY_FIRST_MS;
   private building: Promise<void> | null = null;
   private target: Target | null = null;
-  private readonly scenes = new Scenes();
+  private readonly scenes: Scenes;
   private readonly u = new Float32Array(U_FLOATS);
+  private readonly peaks = new Float32Array(BANDS);
   private lastNow = 0;
   private waveHue = Math.random();
+  private energyClock = Math.random() * 10;
+  private bassClock = Math.random() * 10;
+  private beatPhase = 0;
+  private beatSign = 1;
+  private wasHighPulse = false;
   private themeCheckedAt = -Infinity;
   private lightTheme = false;
   /** The canvas's size in device pixels, as last laid out. */
@@ -189,8 +244,10 @@ export class VisualizerView {
     private readonly canvas: HTMLCanvasElement,
     private readonly stage: HTMLElement,
     private readonly message: HTMLElement,
-    private readonly backdrop: Backdrop
+    private readonly backdrop: Backdrop,
+    pick?: () => Scene
   ) {
+    this.scenes = new Scenes(pick);
     views.add(this);
     new ResizeObserver(([entry]) => {
       const box = entry.devicePixelContentBoxSize[0];
@@ -232,9 +289,14 @@ export class VisualizerView {
     return this.shown;
   }
 
-  /** Drift into a new scene now rather than waiting for a beat. */
-  skipScene() {
-    this.scenes.skip();
+  /** Name of the active (or incoming) visual world. */
+  get currentSceneName(): string {
+    return this.scenes.currentName;
+  }
+
+  /** Drift into a new scene now rather than waiting for a beat. Returns its name. */
+  skipScene(): string {
+    return this.scenes.skip();
   }
 
   /** Build again after the GPU device was lost. */
@@ -273,14 +335,35 @@ export class VisualizerView {
           size: WAVE * 4,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
         });
-        const waveBind = c.device.createBindGroup({
-          layout: c.wave.getBindGroupLayout(0),
+        const bandsBuf = c.device.createBuffer({
+          size: BANDS * 4,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        const peaksBuf = c.device.createBuffer({
+          size: BANDS * 4,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        const dataBind = c.device.createBindGroup({
+          layout: c.dataLayout,
           entries: [
             { binding: 0, resource: { buffer: uniforms } },
             { binding: 3, resource: { buffer: waveBuf } },
+            { binding: 4, resource: { buffer: bandsBuf } },
+            { binding: 5, resource: { buffer: peaksBuf } },
           ],
         });
-        this.target = { c, context, uniforms, waveBuf, waveBind, frames: null, cur: 0 };
+        this.target = {
+          c,
+          context,
+          uniforms,
+          waveBuf,
+          bandsBuf,
+          peaksBuf,
+          dataBind,
+          frames: null,
+          cur: 0,
+          feedbackDirty: false,
+        };
       }
     } catch (e) {
       this.waitForGpu(e);
@@ -345,23 +428,22 @@ export class VisualizerView {
       })
     );
     const views = tex.map((x) => x.createView());
-    const bind = (pipeline: GPURenderPipeline, view: GPUTextureView) =>
+    const texBind = views.map((view) =>
       device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
+        layout: t.c.texLayout,
         entries: [
           { binding: 0, resource: { buffer: t.uniforms } },
           { binding: 1, resource: t.c.sampler },
           { binding: 2, resource: view },
+          { binding: 3, resource: { buffer: t.waveBuf } },
+          { binding: 4, resource: { buffer: t.bandsBuf } },
+          { binding: 5, resource: { buffer: t.peaksBuf } },
         ],
-      });
-    t.frames = {
-      size: [w, h],
-      tex,
-      views,
-      warpBind: views.map((x) => bind(t.c.warp, x)),
-      presentBind: views.map((x) => bind(t.c.present, x)),
-    };
+      })
+    );
+    t.frames = { size: [w, h], tex, views, texBind };
     t.cur = 0;
+    t.feedbackDirty = false;
     return t.frames;
   }
 
@@ -395,6 +477,7 @@ export class VisualizerView {
     const fw = Math.max(1, Math.round(w * scale));
     const fh = Math.max(1, Math.round(h * scale));
     const frames = this.sizeFrames(t, fw, fh);
+
     // The theme changes rarely; reading styles every frame would be waste.
     if (this.backdrop === "pane" && now - this.themeCheckedAt > 500) {
       this.themeCheckedAt = now;
@@ -403,47 +486,122 @@ export class VisualizerView {
     }
     const opaque = this.backdrop === "screen" || (this.backdrop === "pane" && this.lightTheme);
 
+    // Update smoothly falling peak-hold spectrum & derived dynamics
+    const peakFall = dt * 0.42;
+    let weightSum = 0;
+    let weightedIdx = 0;
+    for (let i = 0; i < BANDS; i++) {
+      const b = latest[i];
+      this.peaks[i] = Math.max(b, Math.max(0, this.peaks[i] - peakFall));
+      weightSum += b;
+      weightedIdx += b * (i / (BANDS - 1));
+    }
+
     const time = now / 1000;
-    const bass = mean(latest, 0, 16);
-    const mid = mean(latest, 16, 40);
-    const treb = mean(latest, 40, BANDS);
+    const bass = mean(latest, 0, 12);
+    const lowMid = mean(latest, 12, 24);
+    const highMid = mean(latest, 24, 44);
+    const treb = mean(latest, 44, BANDS);
+    const level = latest[BANDS];
+    const low = latest[BANDS + 1];
     const pulse = latest[BANDS + 2];
-    const s = this.scenes.now(time, pulse);
-    this.waveHue = (this.waveHue + dt * (0.04 + 0.4 * pulse)) % 1;
+    const centroid = weightSum > 1e-4 ? weightedIdx / weightSum : 0.35;
+
+    // Audio-reactive phase clocks: surge on beats and bass, drift calmly in quiet passages
+    this.waveHue = (this.waveHue + dt * (0.04 + 0.35 * pulse + 0.08 * centroid)) % 1;
+    this.energyClock += dt * (0.45 + 1.15 * level + 0.85 * pulse);
+    this.bassClock += dt * (0.35 + 1.35 * bass + 1.45 * pulse);
+    this.beatPhase += dt * (0.3 + 2.0 * pulse);
+    if (pulse > 0.65 && !this.wasHighPulse) {
+      this.beatSign = -this.beatSign;
+      this.wasHighPulse = true;
+    } else if (pulse < 0.35) {
+      this.wasHighPulse = false;
+    }
+
+    const sf = this.scenes.frame(time, pulse);
+    const m = sf.mixed;
+    const wa = sf.from;
+    const wb = sf.to;
 
     // prettier-ignore
     this.u.set([
+      // [0..3] res_time
       fw, fh, time, dt * 60,
-      bass, mid, treb, pulse,
-      s.zoom, s.rot, s.warp, s.warpFreq,
-      s.decay, s.hueShift, s.waveMode, s.waveSize,
-      s.cx, s.cy, this.waveHue, latest[BANDS],
-      opaque ? 1 : 0, s.echo, w, h,
+      // [4..7] screen_aux
+      w, h, opaque ? 1 : 0, sf.blend,
+      // [8..11] audio
+      bass, lowMid, highMid, treb,
+      // [12..15] dynamics
+      level, low, pulse, centroid,
+      // [16..19] clocks
+      this.energyClock, this.bassClock, this.waveHue, this.beatPhase,
+      // [20..23] warp0
+      m.zoom, m.rot, m.warp, m.warpFreq,
+      // [24..27] warp1
+      m.decay, m.hueShift, m.warpKind, m.echo,
+      // [28..31] emit
+      m.waveMode, m.waveSize, m.cx, m.cy,
+      // [32..35] layers
+      m.trail, m.particles, m.particleMode, this.beatSign,
+      // [36..39] worldA0
+      wa.world, wa.palette, wa.variant, wa.symmetry,
+      // [40..43] worldA1
+      wa.speed, wa.intensity, wa.hueOffset, 0,
+      // [44..47] worldB0
+      wb.world, wb.palette, wb.variant, wb.symmetry,
+      // [48..51] worldB1
+      wb.speed, wb.intensity, wb.hueOffset, 0,
     ]);
+
     const { device } = t.c;
     device.queue.writeBuffer(t.uniforms, 0, this.u);
     device.queue.writeBuffer(t.waveBuf, 0, latest, BANDS + 3, WAVE);
+    device.queue.writeBuffer(t.bandsBuf, 0, latest, 0, BANDS);
+    device.queue.writeBuffer(t.peaksBuf, 0, this.peaks);
 
-    const next = 1 - t.cur;
     const encoder = device.createCommandEncoder();
-    const feedback = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: frames.views[next],
-          clearValue: { r: 0, g: 0, b: 0, a: 1 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-    });
-    feedback.setPipeline(t.c.warp);
-    feedback.setBindGroup(0, frames.warpBind[t.cur]);
-    feedback.draw(3);
-    feedback.setPipeline(t.c.wave);
-    feedback.setBindGroup(0, t.waveBind);
-    // Two vertices per point, and one more point to close a ring.
-    feedback.draw(2 * (WAVE + 1));
-    feedback.end();
+    const useFeedback = m.trail > 0.005;
+    let presentIdx = t.cur;
+
+    if (useFeedback) {
+      const next = 1 - t.cur;
+      const feedback = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: frames.views[next],
+            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      feedback.setPipeline(t.c.warp);
+      feedback.setBindGroup(0, frames.texBind[t.cur]);
+      feedback.draw(3);
+      feedback.setPipeline(t.c.wave);
+      feedback.setBindGroup(0, t.dataBind);
+      // Two vertices per point, and one more point to close a ring.
+      feedback.draw(2 * (WAVE + 1));
+      if (m.particles > 0.05) {
+        feedback.setPipeline(t.c.partFb);
+        feedback.setBindGroup(0, t.dataBind);
+        feedback.draw(6, PARTICLE_COUNT);
+      }
+      feedback.end();
+      t.cur = next;
+      presentIdx = next;
+      t.feedbackDirty = true;
+    } else if (t.feedbackDirty) {
+      // Clear both feedback textures once so the next trail-using scene starts clean.
+      for (const view of frames.views) {
+        const clear = encoder.beginRenderPass({
+          colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: "clear", storeOp: "store" }],
+        });
+        clear.end();
+      }
+      t.feedbackDirty = false;
+    }
 
     const screen = encoder.beginRenderPass({
       colorAttachments: [
@@ -456,11 +614,16 @@ export class VisualizerView {
       ],
     });
     screen.setPipeline(t.c.present);
-    screen.setBindGroup(0, frames.presentBind[next]);
+    screen.setBindGroup(0, frames.texBind[presentIdx]);
     screen.draw(3);
+    if (m.particles > 0.02) {
+      screen.setPipeline(t.c.partScreen);
+      screen.setBindGroup(0, t.dataBind);
+      screen.draw(6, PARTICLE_COUNT);
+    }
     screen.end();
+
     device.queue.submit([encoder.finish()]);
-    t.cur = next;
   }
 }
 
@@ -483,149 +646,3 @@ function rgb(css: string): [number, number, number] {
   const m = v.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0];
   return [m[0] / 255, m[1] / 255, m[2] / 255];
 }
-
-const SHADER = /* wgsl */ `
-struct U {
-  res: vec2f,
-  time: f32,
-  dt60: f32,
-  bass: f32,
-  mid: f32,
-  treb: f32,
-  pulse: f32,
-  zoom: f32,
-  rot: f32,
-  warp: f32,
-  warp_freq: f32,
-  decay: f32,
-  hue_shift: f32,
-  wave_mode: f32,
-  wave_size: f32,
-  center: vec2f,
-  wave_hue: f32,
-  level: f32,
-  opaque: f32,
-  echo: f32,
-  // The canvas, in device pixels; res is the feedback image's size.
-  screen: vec2f,
-};
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var prev: texture_2d<f32>;
-@group(0) @binding(3) var<storage, read> wave: array<f32, ${WAVE}>;
-
-const TAU = 6.2831853;
-const N = ${WAVE};
-
-// Rotate a colour's hue about the grey axis.
-fn hue(c: vec3f, a: f32) -> vec3f {
-  let k = vec3f(0.57735);
-  let ca = cos(a);
-  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
-}
-
-fn hsv(h: f32, s: f32, v: f32) -> vec3f {
-  let k = clamp(abs(fract(h + vec3f(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
-  return v * mix(vec3f(1.0), k, s);
-}
-
-fn rotate(p: vec2f, a: f32) -> vec2f {
-  let c = cos(a);
-  let s = sin(a);
-  return vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
-}
-
-@vertex
-fn full_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  var p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  return vec4f(p[i], 0.0, 1.0);
-}
-
-// The last frame, moved on by one step: zoomed about the centre (harder on a beat), turned,
-// rippled, its colours drifting round the wheel, and fading.
-@fragment
-fn warp_fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let aspect = u.res.x / u.res.y;
-  var p = (pos.xy / u.res - u.center) * vec2f(aspect, 1.0);
-  let r = length(p);
-  p = p / pow(u.zoom + 0.012 * u.pulse + 0.004 * r * u.bass, u.dt60);
-  p = rotate(p, (u.rot + 0.01 * u.pulse * sign(u.rot)) * u.dt60);
-  let w = u.warp * (0.5 + 1.5 * u.treb) * u.dt60;
-  p += w * vec2f(sin(p.y * u.warp_freq + u.time * 1.3), cos(p.x * u.warp_freq * 1.1 - u.time * 0.9));
-  let at = p / vec2f(aspect, 1.0) + u.center;
-  var c = textureSampleLevel(prev, samp, at, 0.0).rgb;
-  c = hue(c, u.hue_shift * u.dt60);
-  c = max(c * pow(u.decay, u.dt60) - vec3f(0.0015 * u.dt60), vec3f(0.0));
-  return vec4f(c, 1.0);
-}
-
-struct WaveOut {
-  @builtin(position) pos: vec4f,
-  @location(0) side: f32,
-  @location(1) along: f32,
-};
-
-// Point i of the wave, in units of the pane's height, centred, y up.
-fn wave_at(i: i32) -> vec2f {
-  let aspect = u.res.x / u.res.y;
-  let k = clamp(i, 0, N - 1);
-  let f = f32(i) / f32(N);
-  let size = u.wave_size;
-  if (u.wave_mode < 0.5) {
-    let x = (f32(k) / f32(N - 1) - 0.5) * 0.9 * aspect;
-    return vec2f(x, wave[k] * 0.22 * size);
-  }
-  let j = ((i % N) + N) % N;
-  if (u.wave_mode < 1.5) {
-    let r = (0.26 + wave[j] * 0.07) * size;
-    return rotate(vec2f(r, 0.0), f * TAU + u.time * 0.2);
-  }
-  let r = (0.04 + 0.36 * f32(k) / f32(N - 1) + wave[k] * 0.05) * size;
-  return rotate(vec2f(r, 0.0), f * TAU * 2.0 - u.time * 0.3);
-}
-
-@vertex
-fn wave_vs(@builtin(vertex_index) v: u32) -> WaveOut {
-  let i = i32(v / 2u);
-  let side = select(-1.0, 1.0, (v & 1u) == 1u);
-  let p = wave_at(i);
-  let tangent = wave_at(i + 1) - wave_at(i - 1);
-  let normal = normalize(vec2f(-tangent.y, tangent.x) + vec2f(1e-6, 0.0));
-  let thick = (0.0035 + 0.006 * u.bass + 0.004 * u.pulse) * u.wave_size;
-  let q = p + normal * side * thick;
-  let aspect = u.res.x / u.res.y;
-  let c = q + (u.center - 0.5) * vec2f(2.0 * aspect, -2.0) * 0.5;
-  var out: WaveOut;
-  out.pos = vec4f(c.x * 2.0 / aspect, c.y * 2.0, 0.0, 1.0);
-  out.side = side;
-  out.along = f32(i) / f32(N);
-  return out;
-}
-
-@fragment
-fn wave_fs(in: WaveOut) -> @location(0) vec4f {
-  let edge = 1.0 - in.side * in.side;
-  let bright = (0.35 + 0.9 * u.level + 0.6 * u.pulse) * edge;
-  let col = hsv(fract(u.wave_hue + in.along * 0.35), 0.8, 1.0) * bright;
-  return vec4f(col, 1.0);
-}
-
-// The feedback image onto the canvas, scaled up to it, with the echo laid over it, highlights rolled off rather
-// than clipped. Either opaque, on black, or light over what is beneath, which shows through
-// where the picture is dark (see Backdrop).
-@fragment
-fn present_fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let uv = pos.xy / u.screen;
-  var c = textureSampleLevel(prev, samp, uv, 0.0).rgb;
-  if (u.echo > 0.0) {
-    let e = (vec2f(1.0) - uv - 0.5) / 1.35 + 0.5;
-    c += textureSampleLevel(prev, samp, e, 0.0).rgb * u.echo;
-  }
-  c = 1.0 - exp(-c * 1.4);
-  if (u.opaque > 0.5) {
-    return vec4f(c, 1.0);
-  }
-  let a = clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0);
-  return vec4f(c, a);
-}
-`;

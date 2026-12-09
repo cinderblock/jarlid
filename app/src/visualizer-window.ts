@@ -55,8 +55,7 @@ document.addEventListener("keydown", async (e) => {
 
 /** N here, or the main window's footer button: a new scene now. */
 function skipScene() {
-  view.skipScene();
-  hint("Next scene");
+  hint(view.skipScene());
 }
 void listen("visualizer://skip-scene", skipScene).catch((e) => console.error("could not listen for scene changes", e));
 

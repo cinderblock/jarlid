@@ -308,7 +308,10 @@ vizPlaceBtn.addEventListener("click", async () => {
 });
 attachTip(vizPlaceBtn, () => PLACE_TIP[visualizer.nextPlacement(visualizer.placementOf(visualizer.visualizerPrefs()))]);
 vizSkipBtn.addEventListener("click", visualizer.skipScene);
-attachTip(vizSkipBtn, () => "A new scene now");
+attachTip(vizSkipBtn, () => {
+  const name = visualizer.currentSceneName();
+  return name ? `${name} — click for next scene` : "A new scene now";
+});
 
 window.addEventListener(visualizer.VISUALIZER_PREF_CHANGED, refreshVisualizer);
 refreshVisualizer();

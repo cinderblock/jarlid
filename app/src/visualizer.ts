@@ -134,6 +134,13 @@ export const behind = new VisualizerView(
 /** Whether a picture is on screen anywhere: here, or in its own window. */
 export const showing = () => pane.isShown || behind.isShown || prefs.window;
 
+/** Name of the scene showing in the main window, if any. */
+export function currentSceneName(): string | null {
+  if (behind.isShown) return behind.currentSceneName;
+  if (pane.isShown) return pane.currentSceneName;
+  return null;
+}
+
 /** A new scene now, everywhere one is showing. */
 export function skipScene() {
   if (pane.isShown) pane.skipScene();
