@@ -28,12 +28,16 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   let rows = 22;
   let scroll = fract(bz * 0.38);
+  let pl = pal_of(wp.palette);
 
   for (var i = 0; i < rows; i++) {
     let fi = f32(i);
     let depth = (fi + scroll) / f32(rows);
     let persp = pow(max(depth, 0.02), 1.55);
     let base_y = 0.22 - persp * 1.18;
+    // A wave crest rises at most ~0.5 above its row. Well above that it neither hides this
+    // pixel nor lights it, so the row's wave isn't worked out at all.
+    if (p.y > base_y + 0.7) { continue; }
 
     let x_u = clamp(p.x * 0.36 + 0.5, 0.0, 1.0);
     let b_wave = band_at(fract(x_u * 0.85 + depth * 0.25));
@@ -45,15 +49,21 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let wave_y = base_y + crest_h;
 
     let below = smoothstep(wave_y + 0.004, wave_y - 0.012, p.y);
-    let fill_tint = pal(wp.palette, wp.hueOffset + 0.58 + depth * 0.25) * (0.04 + 0.06 * exp(-max(wave_y - p.y, 0.0) * 14.0));
-    col = mix(col, fill_tint, below);
+    if (below > 0.0) {
+      let fill_tint = pal_at(pl, wp.hueOffset + 0.58 + depth * 0.25) * (0.04 + 0.06 * exp(-max(wave_y - p.y, 0.0) * 14.0));
+      col = mix(col, fill_tint, below);
+    }
 
-    let moon_refl = exp(-abs(p.x - moon_c.x) * (4.5 - 1.5 * depth)) * (0.45 + 0.65 * treb);
-    let ribbon = exp(-abs(p.y - wave_y) * (155.0 - 45.0 * depth)) * (0.65 + 1.05 * b_wave + 0.55 * pulse);
-    let glow = exp(-abs(p.y - wave_y) * 32.0) * (0.14 + 0.28 * b_wave);
-    let c_row = pal(wp.palette, wp.hueOffset + 0.25 + depth * 0.55 + b_wave * 0.2);
-    let fade = smoothstep(0.0, 0.14, depth) * smoothstep(1.04, 0.92, depth);
-    col += (c_row * (ribbon + glow) + vec3f(0.45 * ribbon * moon_refl)) * fade;
+    // The crest's line and glow: nothing to see further than 0.2 from it.
+    let dy = abs(p.y - wave_y);
+    if (dy < 0.2) {
+      let moon_refl = exp(-abs(p.x - moon_c.x) * (4.5 - 1.5 * depth)) * (0.45 + 0.65 * treb);
+      let ribbon = exp(-dy * (155.0 - 45.0 * depth)) * (0.65 + 1.05 * b_wave + 0.55 * pulse);
+      let glow = exp(-dy * 32.0) * (0.14 + 0.28 * b_wave);
+      let c_row = pal_at(pl, wp.hueOffset + 0.25 + depth * 0.55 + b_wave * 0.2);
+      let fade = smoothstep(0.0, 0.14, depth) * smoothstep(1.04, 0.92, depth);
+      col += (c_row * (ribbon + glow) + vec3f(0.45 * ribbon * moon_refl)) * fade;
+    }
   }
 
   return col;
@@ -311,17 +321,22 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   // 28: 3D Torus (camera tilted so the sculpted donut hole & glowing ribbed ring always shine!)
   /* wgsl */ `
-fn torus_local(p_in: vec3f, t: f32) -> vec3f {
-  var p = p_in;
-  let r_tilt = rot2(p.yz, 0.72 + sin(t * 0.27) * 0.35);
-  p.y = r_tilt.x; p.z = r_tilt.y;
-  let r_spin = rot2(p.xz, t * 0.42);
-  p.x = r_spin.x; p.z = r_spin.y;
-  return p;
+/** The torus's tilt and spin as (cos, sin) pairs, worked out once per pixel. */
+fn torus_turn(t: f32) -> vec4f {
+  let tilt = 0.72 + sin(t * 0.27) * 0.35;
+  let spin = t * 0.42;
+  return vec4f(cos(tilt), sin(tilt), cos(spin), sin(spin));
 }
 
-fn sd_audio_torus(p_in: vec3f, t: f32, bass: f32, pulse: f32, variant: f32) -> vec2f {
-  let p = torus_local(p_in, t);
+/** Tilt (about x), then spin (about y). */
+fn torus_local(p: vec3f, cs: vec4f) -> vec3f {
+  let y = p.y * cs.x - p.z * cs.y;
+  let z = p.y * cs.y + p.z * cs.x;
+  return vec3f(p.x * cs.z - z * cs.w, y, p.x * cs.w + z * cs.z);
+}
+
+fn sd_audio_torus(p_in: vec3f, cs: vec4f, t: f32, bass: f32, pulse: f32, variant: f32) -> vec2f {
+  let p = torus_local(p_in, cs);
   let major_r = 0.94 + 0.1 * bass + 0.06 * pulse;
   let u_ang = atan2(p.z, p.x);
   let minor_r = 0.32 + 0.05 * sin(u_ang * 6.0 + t * 2.0) * (0.5 + bass);
@@ -345,22 +360,35 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let rd = normalize(vec3f(p, 1.45));
 
   var acc = vec3f(0.0);
-  var dist = 0.2;
+  let cs = torus_turn(t);
+  let pl = pal_of(wp.palette);
+
+  // March only through the sphere that holds the torus and its glow: the torus reaches at most
+  // ~1.57 from its centre, and the glow is too faint to see 0.45 beyond that. Rays that miss
+  // the sphere see nothing.
+  let reach_r = 2.05;
+  let half_b = dot(ro, rd);
+  let disc = half_b * half_b - (dot(ro, ro) - reach_r * reach_r);
+  if (disc <= 0.0) { return acc; }
+  var dist = max(0.2, -half_b - sqrt(disc));
+  let t_out = -half_b + sqrt(disc);
 
   for (var i = 0; i < 36; i++) {
     let q = ro + rd * dist;
-    let res = sd_audio_torus(q, t, bass, pulse, wp.variant);
+    let res = sd_audio_torus(q, cs, t, bass, pulse, wp.variant);
     let d = res.x;
     let b_t = res.y;
 
-    let aura = exp(-max(d, 0.0) * 14.0) * (0.25 + 0.65 * b_t + 0.45 * pulse);
-    acc += pal(wp.palette, wp.hueOffset + b_t * 0.55 + dist * 0.12) * aura * 0.065;
+    if (d < 0.45) {
+      let aura = exp(-max(d, 0.0) * 14.0) * (0.25 + 0.65 * b_t + 0.45 * pulse);
+      acc += pal_at(pl, wp.hueOffset + b_t * 0.55 + dist * 0.12) * aura * 0.065;
+    }
 
     if (d < 0.008) {
       let eps = 0.01;
-      let nx = sd_audio_torus(q + vec3f(eps, 0.0, 0.0), t, bass, pulse, wp.variant).x - d;
-      let ny = sd_audio_torus(q + vec3f(0.0, eps, 0.0), t, bass, pulse, wp.variant).x - d;
-      let nz = sd_audio_torus(q + vec3f(0.0, 0.0, eps), t, bass, pulse, wp.variant).x - d;
+      let nx = sd_audio_torus(q + vec3f(eps, 0.0, 0.0), cs, t, bass, pulse, wp.variant).x - d;
+      let ny = sd_audio_torus(q + vec3f(0.0, eps, 0.0), cs, t, bass, pulse, wp.variant).x - d;
+      let nz = sd_audio_torus(q + vec3f(0.0, 0.0, eps), cs, t, bass, pulse, wp.variant).x - d;
       let n = normalize(vec3f(nx, ny, nz) + vec3f(1e-5));
 
       let l1 = normalize(vec3f(0.7, 0.8, -0.6));
@@ -369,7 +397,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
       let spec = pow(max(dot(reflect(-l1, n), -rd), 0.0), 24.0) * (1.1 + 0.9 * treb + 0.8 * pulse);
       let fres = pow(max(1.0 - abs(dot(n, rd)), 0.0), 2.4);
 
-      let lp = torus_local(q, t);
+      let lp = torus_local(q, cs);
       let u_a = atan2(lp.z, lp.x);
       let v_a = atan2(lp.y, length(lp.xz) - (0.94 + 0.1 * bass + 0.06 * pulse));
       let grid = max(
@@ -377,13 +405,13 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
         exp(-abs(fract((v_a + u_a * 2.0) / TAU * 8.0) - 0.5) * 32.0)
       );
 
-      let c_surf = pal(wp.palette, wp.hueOffset + b_t * 0.5 + fres * 0.45);
-      let c_grid = pal(wp.palette, wp.hueOffset + 0.55 + u_a / TAU);
+      let c_surf = pal_at(pl, wp.hueOffset + b_t * 0.5 + fres * 0.45);
+      let c_grid = pal_at(pl, wp.hueOffset + 0.55 + u_a / TAU);
       acc += c_surf * (0.18 + 0.65 * diff + 1.35 * fres) + c_grid * grid * (0.85 + 1.15 * b_t + 0.7 * pulse) + vec3f(spec);
       break;
     }
     dist += clamp(d * 0.72, 0.02, 0.5);
-    if (dist > 7.0) { break; }
+    if (dist > t_out) { break; }
   }
 
   return acc;

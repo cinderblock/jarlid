@@ -439,21 +439,31 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let ky = kx + 1.0;
   let scale = 0.56 + 0.12 * bass + 0.08 * pulse;
 
+  // Worked in the curve's own frame: the pixel turns once, rather than every point of the
+  // curve. The two phases step along the curve by a fixed rotation (angle addition), rather
+  // than calling sin and cos at every point.
+  let pc = rot2(p, -t * 0.18);
+  let step_x = vec2f(sin(TAU * kx / f32(segs)), cos(TAU * kx / f32(segs)));
+  let step_y = vec2f(sin(TAU * ky / f32(segs)), cos(TAU * ky / f32(segs)));
+  var px = vec2f(sin(t * 0.8), cos(t * 0.8));
+  var py = vec2f(sin(-t * 0.65), cos(-t * 0.65));
   var prev_pt = vec2f(0.0);
-  for (var i = 0; i <= segs; i++) {
+  // Each coordinate of the curve stays within (0.72 + 0.34) * scale of the centre. A pixel
+  // further out than that and 0.12 more (where its glow fades out) can skip the curve.
+  let reach = (0.72 + 0.34) * scale + 0.12;
+  let segs_here = select(-1, segs, max(abs(pc.x), abs(pc.y)) < reach);
+  for (var i = 0; i <= segs_here; i++) {
     let f = f32(i) / f32(segs);
-    let a = f * TAU;
     let w1 = wave_at_f(f);
     let w2 = wave_at_f(fract(f + 0.25));
-    var pt = vec2f(
-      sin(a * kx + t * 0.8) * 0.72 + w1 * 0.34,
-      cos(a * ky - t * 0.65) * 0.72 + w2 * 0.34
-    ) * scale;
-    pt = rot2(pt, t * 0.18);
+    let pt = vec2f(px.x * 0.72 + w1 * 0.34, py.y * 0.72 + w2 * 0.34) * scale;
+    px = vec2f(px.x * step_x.y + px.y * step_x.x, px.y * step_x.y - px.x * step_x.x);
+    py = vec2f(py.x * step_y.y + py.y * step_y.x, py.y * step_y.y - py.x * step_y.x);
     if (i > 0) {
-      let d = sd_seg(p, prev_pt, pt);
+      let d = sd_seg(pc, prev_pt, pt);
       min_d = min(min_d, d);
-      glow_acc += exp(-d * 52.0) * 0.042;
+      // Beyond 0.12 a segment's glow is under 1/10000.
+      if (d < 0.12) { glow_acc += exp(-d * 52.0) * 0.042; }
     }
     prev_pt = pt;
   }
@@ -467,7 +477,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let h_trace = exp(-abs(p.y - wy) * 150.0) * smoothstep(1.15, 0.95, abs(p.x)) * (0.65 + 0.6 * treb);
   col += pal(wp.palette, wp.hueOffset + 0.68) * h_trace;
 
-  let scan = 0.88 + 0.12 * sin(p.y * u.screen_aux.y * 0.75);
+  let scan = 0.88 + 0.12 * sin(p.y * u.view.y * 0.75);
   return col * scan * smoothstep(1.65, 0.9, length(p));
 }
 `,
@@ -542,6 +552,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   var col = vec3f(0.0);
   let layers = 18;
   let travel = fract(bz * 0.42);
+  let pl = pal_of(wp.palette);
 
   for (var i = 0; i < layers; i++) {
     let fi = f32(i);
@@ -552,6 +563,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
     let qp = rot2(p - drift, twist);
     let d_poly = abs(sd_reg_poly(qp, rad, sides));
+    // Further than 0.25 from this frame, its line and halo add under 1/200: skip the rest.
+    if (d_poly > 0.25) { continue; }
 
     let b_i = band_at(1.0 - depth);
     let fade = smoothstep(0.0, 0.12, depth) * smoothstep(1.05, 0.85, depth);
@@ -559,7 +572,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
     let line = exp(-d_poly * (115.0 - 35.0 * depth)) * (0.75 + 1.1 * b_i + 0.65 * chase);
     let halo = exp(-d_poly * 22.0) * (0.14 + 0.28 * b_i);
-    let c_i = pal(wp.palette, wp.hueOffset + depth * 0.85 + u.clocks.z * 0.25);
+    let c_i = pal_at(pl, wp.hueOffset + depth * 0.85 + u.clocks.z * 0.25);
     col += (c_i * (line + halo) + vec3f(0.25 * line * treb * chase)) * fade;
   }
 

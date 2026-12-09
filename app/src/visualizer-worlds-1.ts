@@ -356,6 +356,15 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 
   // 5: Cyber Lattice
   /* wgsl */ `
+fn spin_node(lp: vec3f, t: f32, ch: f32) -> vec3f {
+  var np = lp;
+  let nrx = rot2(np.xz, t * 0.7 + ch * TAU);
+  np.x = nrx.x; np.z = nrx.y;
+  let nry = rot2(np.yz, t * 0.5 + ch * 4.0);
+  np.y = nry.x; np.z = nry.y;
+  return np;
+}
+
 fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let t = u.clocks.x * wp.speed;
   let bz = u.clocks.y * wp.speed;
@@ -374,46 +383,64 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let cell = 2.6;
   var acc = vec3f(0.0);
   var dist = 0.25;
+  let pl = pal_of(wp.palette);
+  let beam_w = 0.032 + 0.018 * bass;
+
+  // The biggest a node gets (node_s at full band, intensity, and pulse).
+  let node_max = 0.22 + 0.24 * 1.25 + 0.08;
 
   for (var i = 0; i < 34; i++) {
     let q = ro + rd * dist;
     let cid = floor(q / cell);
-    let lp = fmod3(q, vec3f(cell)) - 0.5 * cell;
+    let lp = q - (cid + 0.5) * cell;
 
-    let ch = hash31(cid);
-    let b_cell = band_at(ch);
-
+    // Far from the node, the bounding sphere of the biggest node is distance enough: a safe
+    // step, and its glow there is too faint to see. The cell's own node size, and the spun
+    // node, are only worked out close up (or on a hit).
+    var d_node = length(lp) - node_max * 1.75;
+    var ch = 0.0;
+    var b_cell = 0.0;
+    var close_by = false;
     var np = lp;
-    let nrx = rot2(np.xz, t * 0.7 + ch * TAU);
-    np.x = nrx.x; np.z = nrx.y;
-    let nry = rot2(np.yz, t * 0.5 + ch * 4.0);
-    np.y = nry.x; np.z = nry.y;
-
-    let node_s = 0.22 + 0.24 * b_cell * wp.intensity + 0.08 * pulse;
-    var d_node: f32;
-    if (wp.variant < 0.5) {
-      d_node = sd_oct(np, node_s * 1.45);
-    } else {
-      d_node = sd_box3(np, vec3f(node_s));
+    if (d_node < 0.5) {
+      ch = hash31(cid);
+      b_cell = band_at(ch);
+      let node_s = 0.22 + 0.24 * b_cell * wp.intensity + 0.08 * pulse;
+      d_node = length(lp) - node_s * 1.75;
+      close_by = d_node < 0.5;
+      if (close_by) {
+        np = spin_node(lp, t, ch);
+        if (wp.variant < 0.5) {
+          d_node = sd_oct(np, node_s * 1.45);
+        } else {
+          d_node = sd_box3(np, vec3f(node_s));
+        }
+      }
     }
 
-    let beam_w = 0.032 + 0.018 * bass;
     let bx = length(lp.yz) - beam_w;
     let by = length(lp.xz) - beam_w;
     let bzv = length(lp.xy) - beam_w;
     let d_beams = min(bx, min(by, bzv));
     let d = min(d_node, d_beams);
 
-    let fog = exp(-dist * 0.095);
-    let node_glow = exp(-max(d_node, 0.0) * 16.0) * (0.45 + 1.35 * b_cell + 0.7 * pulse);
-    let packet = exp(-abs(fract(q.z * 0.45 - bz * 0.9 + ch) - 0.5) * 16.0);
-    let beam_glow = exp(-max(d_beams, 0.0) * 26.0) * (0.3 + 0.65 * mid + 0.85 * packet * (0.4 + treb));
-
-    let c_node = pal(wp.palette, wp.hueOffset + ch * 0.75 + dist * 0.03);
-    let c_beam = pal(wp.palette, wp.hueOffset + 0.5 + dist * 0.04);
-    acc += (c_node * node_glow + c_beam * beam_glow) * fog * 0.13;
+    // Glow only close to a node or beam: further out, a step adds under 1/500.
+    if (close_by && d_node < 0.45) {
+      let fog = exp(-dist * 0.095) * 0.13;
+      let node_glow = exp(-max(d_node, 0.0) * 16.0) * (0.45 + 1.35 * b_cell + 0.7 * pulse);
+      acc += pal_at(pl, wp.hueOffset + ch * 0.75 + dist * 0.03) * node_glow * fog;
+    }
+    if (d_beams < 0.3) {
+      let fog = exp(-dist * 0.095) * 0.13;
+      let packet = exp(-abs(fract(q.z * 0.45 - bz * 0.9 + hash31(cid)) - 0.5) * 16.0);
+      let beam_glow = exp(-max(d_beams, 0.0) * 26.0) * (0.3 + 0.65 * mid + 0.85 * packet * (0.4 + treb));
+      acc += pal_at(pl, wp.hueOffset + 0.5 + dist * 0.04) * beam_glow * fog;
+    }
 
     if (d < 0.012) {
+      ch = hash31(cid);
+      b_cell = band_at(ch);
+      if (!close_by) { np = spin_node(lp, t, ch); }
       let anp = abs(np);
       let edge_dist = min(
         abs(anp.x - anp.y),
@@ -422,8 +449,9 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
       let wire = exp(-edge_dist * 32.0);
       let facet_n = normalize(np + vec3f(1e-4));
       let fres = pow(max(1.0 - abs(dot(facet_n, rd)), 0.0), 2.2);
+      let c_node = pal_at(pl, wp.hueOffset + ch * 0.75 + dist * 0.03);
       let hit_col = c_node * (0.14 + 0.85 * fres + 1.35 * wire * (0.5 + b_cell + pulse)) + vec3f(0.35) * wire * b_cell;
-      acc += hit_col * fog * 0.75;
+      acc += hit_col * exp(-dist * 0.095) * 0.75;
       break;
     }
     dist += clamp(d * 0.65, 0.05, 0.75);
@@ -628,54 +656,84 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
 
-  var pts: array<vec2f, 16>;
-  var depth: array<f32, 16>;
-  var bvals: array<f32, 16>;
+  // Each star's place, and its depth and band level, packed as half floats: two arrays of 16
+  // words rather than 64 floats, which an integrated GPU would otherwise spill out of registers.
+  var pos: array<u32, 16>;
+  var lum: array<u32, 16>;
+  var dist: array<f32, 16>;
+  var col = vec3f(0.0);
+  let pl = pal_of(wp.palette);
 
+  // The whole sky's two rotations, worked out once rather than once per star.
+  let cy = cos(time * 0.18);
+  let sy = sin(time * 0.18);
+  let ax = sin(time * 0.13) * 0.45;
+  let cx = cos(ax);
+  let sx = sin(ax);
+  // Only the lines and stars near this pixel light it; the rest are skipped before their glow
+  // and colour are worked out (beyond these distances they add less than 1/500). A line joins
+  // stars under 0.58 apart and lights pixels within 0.12 of it, so both its stars are within
+  // 0.7 of any pixel it lights, and their two distances add up to under 0.58 + 2 * 0.12: those
+  // stars are marked here, and only their pairs that pass that sum are tried.
+  var near = 0u;
   for (var i = 0; i < 16; i++) {
     let fi = f32(i);
     let h0 = hash11(fi * 3.17 + 0.5);
     let h1 = hash11(fi * 5.71 + 1.9);
     let bv = band_at(fi / 15.0);
-    bvals[i] = bv;
 
     let a1 = fi * TAU / 16.0 + t * (0.28 + 0.18 * h0);
     let a2 = (h1 - 0.5) * PI * 0.9 + sin(t * 0.35 + fi) * 0.45;
     let rad = 0.52 + 0.42 * h0 + 0.24 * bv * wp.intensity + 0.1 * pulse;
     var q = vec3f(cos(a1) * cos(a2) * rad * 1.25, sin(a2) * rad * 0.85, sin(a1) * cos(a2) * rad);
-    let ry = rot2(q.xz, time * 0.18);
-    q.x = ry.x; q.z = ry.y;
-    let rx = rot2(q.yz, sin(time * 0.13) * 0.45);
-    q.y = rx.x; q.z = rx.y;
+    q = vec3f(q.x * cy - q.z * sy, q.y, q.x * sy + q.z * cy);
+    q = vec3f(q.x, q.y * cx - q.z * sx, q.y * sx + q.z * cx);
     let persp = 1.55 / (2.4 - q.z);
-    pts[i] = q.xy * persp;
-    depth[i] = smoothstep(-1.0, 0.9, q.z) * 0.75 + 0.35;
-  }
+    let pt = q.xy * persp;
+    let depth = smoothstep(-1.0, 0.9, q.z) * 0.75 + 0.35;
+    pos[i] = pack2x16float(pt);
+    lum[i] = pack2x16float(vec2f(depth, bv));
 
-  var col = vec3f(0.0);
-
-  for (var i = 0; i < 16; i++) {
-    for (var j = i + 1; j < 16; j++) {
-      let sep = length(pts[i] - pts[j]);
-      if (sep < 0.58) {
-        let d = sd_seg(p, pts[i], pts[j]);
-        let fade = smoothstep(0.58, 0.12, sep);
-        let energy = 0.35 + 0.85 * (bvals[i] + bvals[j]) * 0.5 + 0.5 * pulse;
-        let line = exp(-d * 185.0) * 1.1 + exp(-d * 38.0) * 0.22;
-        let c_line = pal(wp.palette, wp.hueOffset + f32(i + j) * 0.045);
-        col += c_line * line * fade * energy * min(depth[i], depth[j]);
-      }
+    let dp = p - pt;
+    let d = length(dp);
+    dist[i] = d;
+    if (d < 0.7) { near |= 1u << u32(i); }
+    let adx = abs(dp.x);
+    let ady = abs(dp.y);
+    if (d < 0.35 || (min(adx, ady) < 0.04 && max(adx, ady) < 0.4)) {
+      let core = exp(-d * 65.0) * 1.35 + exp(-d * 18.0) * (0.4 + 0.75 * bv + 0.5 * pulse);
+      let spike = (exp(-adx * 160.0) * exp(-ady * 18.0) + exp(-ady * 160.0) * exp(-adx * 18.0)) * (0.3 + 0.7 * treb);
+      let c_star = pal_at(pl, wp.hueOffset + fi * 0.07);
+      col += (c_star + vec3f(0.4)) * (core + spike) * depth;
     }
   }
 
-  for (var i = 0; i < 16; i++) {
-    let dp = p - pts[i];
-    let d = length(dp);
-    let bv = bvals[i];
-    let core = exp(-d * 65.0) * 1.35 + exp(-d * 18.0) * (0.4 + 0.75 * bv + 0.5 * pulse);
-    let spike = (exp(-abs(dp.x) * 160.0) * exp(-abs(dp.y) * 18.0) + exp(-abs(dp.y) * 160.0) * exp(-abs(dp.x) * 18.0)) * (0.3 + 0.7 * treb);
-    let c_star = pal(wp.palette, wp.hueOffset + f32(i) * 0.07);
-    col += (c_star + vec3f(0.4)) * (core + spike) * depth[i];
+  var rest = near;
+  while (rest != 0u) {
+    let i = countTrailingZeros(rest);
+    rest &= rest - 1u;
+    let pi = unpack2x16float(pos[i]);
+    let li = unpack2x16float(lum[i]);
+    let di = dist[i];
+    var others = rest;
+    while (others != 0u) {
+      let j = countTrailingZeros(others);
+      others &= others - 1u;
+      if (di + dist[j] > 0.82) { continue; }
+      let pj = unpack2x16float(pos[j]);
+      let sep = length(pi - pj);
+      if (sep < 0.58) {
+        let d = sd_seg(p, pi, pj);
+        if (d < 0.12) {
+          let lj = unpack2x16float(lum[j]);
+          let fade = smoothstep(0.58, 0.12, sep);
+          let energy = 0.35 + 0.85 * (li.y + lj.y) * 0.5 + 0.5 * pulse;
+          let line = exp(-d * 185.0) * 1.1 + exp(-d * 38.0) * 0.22;
+          let c_line = pal_at(pl, wp.hueOffset + f32(i + j) * 0.045);
+          col += c_line * line * fade * energy * min(li.x, lj.x);
+        }
+      }
+    }
   }
 
   let r = length(p);

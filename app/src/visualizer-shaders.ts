@@ -18,7 +18,7 @@ const COMMON_WGSL = /* wgsl */ `
 struct U {
   // [0..3]  xy = feedback res (fw, fh), z = time (s), w = dt60
   res_time: vec4f,
-  // [4..7]  xy = canvas res (w, h), z = opaque (0/1), w = blend (0..1)
+  // [4..7]  xy = the worlds' res: the canvas's times the render scale, z = opaque (0/1), w = blend (0..1)
   screen_aux: vec4f,
   // [8..11] x = bass, y = lowMid, z = highMid, w = treb
   audio: vec4f,
@@ -40,6 +40,8 @@ struct U {
   world1: vec4f,
   // [44..47] x = centroid eased over ~2.5 s, y = level eased over ~1.2 s, zw = unused
   slow: vec4f,
+  // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res), w = unused
+  view: vec4f,
 };
 
 struct WorldParams {
@@ -180,7 +182,15 @@ fn hue_rot(c: vec3f, a: f32) -> vec3f {
   return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
 }
 
-fn pal(id: i32, t: f32) -> vec3f {
+/** A palette's four cosine coefficients, for a loop to look up once and evaluate many times. */
+struct Pal {
+  a: vec3f,
+  b: vec3f,
+  c: vec3f,
+  d: vec3f,
+};
+
+fn pal_of(id: i32) -> Pal {
   var a = vec3f(0.5);
   var b = vec3f(0.5);
   var c = vec3f(1.0);
@@ -199,7 +209,15 @@ fn pal(id: i32, t: f32) -> vec3f {
     case 10: { a = vec3f(0.52, 0.32, 0.54); b = vec3f(0.48, 0.46, 0.46); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.88, 0.22, 0.42); }
     default: { a = vec3f(0.54, 0.48, 0.32); b = vec3f(0.46, 0.46, 0.48); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.05, 0.18, 0.62); }
   }
-  return max(a + b * cos(TAU * (c * t + d)), vec3f(0.0));
+  return Pal(a, b, c, d);
+}
+
+fn pal_at(q: Pal, t: f32) -> vec3f {
+  return max(q.a + q.b * cos(TAU * (q.c * t + q.d)), vec3f(0.0));
+}
+
+fn pal(id: i32, t: f32) -> vec3f {
+  return pal_at(pal_of(id), t);
 }
 
 fn unpack_world(w0: vec4f, w1: vec4f) -> WorldParams {
@@ -470,6 +488,41 @@ fn part_fb_fs(inp: PartOut) -> @location(0) vec4f {
 @vertex
 fn part_screen_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> PartOut {
   return particle_vertex(vid, iid, u.screen_aux.xy, 0.95);
+}
+
+// The worlds, drawn at a lower resolution into the top-left of prev, stretched over the
+// canvas. Catmull-Rom from nine bilinear taps: sharper than one bilinear tap, so the lower
+// resolution reads as less soft.
+@fragment
+fn upscale_fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let size = u.screen_aux.xy;
+  let tex = vec2f(textureDimensions(prev));
+  let sp = pos.xy * (size / u.view.xy);
+  let c = floor(sp - 0.5) + 0.5;
+  let f = sp - c;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  let w3 = f * f * (-0.5 + 0.5 * f);
+  let w12 = w1 + w2;
+  // Taps stay inside the drawn corner, whose texel centres run from 0.5 to size - 0.5.
+  let lo = vec2f(0.5);
+  let hi = size - 0.5;
+  let t0 = clamp(c - 1.0, lo, hi) / tex;
+  let t12 = clamp(c + w2 / w12, lo, hi) / tex;
+  let t3 = clamp(c + 2.0, lo, hi) / tex;
+  var o = textureSampleLevel(prev, samp, vec2f(t0.x, t0.y), 0.0) * (w0.x * w0.y);
+  o += textureSampleLevel(prev, samp, vec2f(t12.x, t0.y), 0.0) * (w12.x * w0.y);
+  o += textureSampleLevel(prev, samp, vec2f(t3.x, t0.y), 0.0) * (w3.x * w0.y);
+  o += textureSampleLevel(prev, samp, vec2f(t0.x, t12.y), 0.0) * (w0.x * w12.y);
+  o += textureSampleLevel(prev, samp, vec2f(t12.x, t12.y), 0.0) * (w12.x * w12.y);
+  o += textureSampleLevel(prev, samp, vec2f(t3.x, t12.y), 0.0) * (w3.x * w12.y);
+  o += textureSampleLevel(prev, samp, vec2f(t0.x, t3.y), 0.0) * (w0.x * w3.y);
+  o += textureSampleLevel(prev, samp, vec2f(t12.x, t3.y), 0.0) * (w12.x * w3.y);
+  o += textureSampleLevel(prev, samp, vec2f(t3.x, t3.y), 0.0) * (w3.x * w3.y);
+  // Catmull-Rom overshoots at hard edges: keep the result a valid premultiplied colour.
+  let a = clamp(o.a, 0.0, 1.0);
+  return vec4f(clamp(o.rgb, vec3f(0.0), vec3f(a)), a);
 }
 
 @fragment

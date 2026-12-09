@@ -12,13 +12,16 @@
 // particle, and multi-mode feedback worlds (visualizer-shaders.ts & visualizer-scenes.ts).
 // Each world's present shader compiles lazily on first visit and stays cached on the shared GPU
 // device, keeping startup fast and shader register pressure low. Feedback trails stay capped at
-// 720p while analytic worlds and 3D particles render crisp at native display resolution.
+// 720p. The worlds draw at native resolution when the GPU keeps up, and otherwise at a lower one
+// chosen from each frame's GPU time, measured with timestamp queries (visualizer-scale.ts), then
+// scaled up to the canvas. Particles always draw at native resolution.
 //
 // If WebGPU won't start, the view says so rather than quietly showing nothing, and keeps asking
 // while it is shown: a refusal is often only until the GPU process has finished restarting.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { RenderScale } from "./visualizer-scale";
 import { Scenes, type Scene } from "./visualizer-scenes";
 import { BANDS, BASE_SHADER, PARTICLE_COUNT, WAVE, worldShader } from "./visualizer-shaders";
 
@@ -74,6 +77,8 @@ const ADD_BLEND: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", opera
 
 interface Core {
   device: GPUDevice;
+  /** Whether the GPU can time passes, which the render scale needs. */
+  timestamps: boolean;
   format: GPUTextureFormat;
   texLayout: GPUBindGroupLayout;
   dataLayout: GPUBindGroupLayout;
@@ -82,6 +87,7 @@ interface Core {
   wave: GPURenderPipeline;
   partFb: GPURenderPipeline;
   partScreen: GPURenderPipeline;
+  upscale: GPURenderPipeline;
   worldPipelines: Map<number, GPURenderPipeline>;
   sampler: GPUSampler;
 }
@@ -131,7 +137,11 @@ async function initCore(): Promise<Core> {
   if (!navigator.gpu) throw new Error("navigator.gpu is missing");
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error("no GPU adapter");
-  const device = await adapter.requestDevice();
+  // Timing each frame on the GPU lets the worlds draw at a lower resolution when it can't keep
+  // up. Without timestamps, they always draw at full resolution.
+  const timestamps = adapter.features.has("timestamp-query");
+  if (!timestamps) console.warn("visualizer: the GPU can't time frames, so the worlds always draw at full resolution");
+  const device = await adapter.requestDevice(timestamps ? { requiredFeatures: ["timestamp-query"] } : {});
   device.lost.then((info) => {
     // A driver reset or update: every view builds again on a new device. A second failure
     // there is reported like the first.
@@ -167,6 +177,7 @@ async function initCore(): Promise<Core> {
 
   return {
     device,
+    timestamps,
     format,
     texLayout,
     dataLayout,
@@ -204,6 +215,11 @@ async function initCore(): Promise<Core> {
         targets: [{ format, blend: { color: ADD_BLEND, alpha: ADD_BLEND } }],
       },
     }),
+    upscale: device.createRenderPipeline({
+      layout: texPipeLayout,
+      vertex: { module, entryPoint: "full_vs" },
+      fragment: { module, entryPoint: "upscale_fs", targets: [{ format }] },
+    }),
     worldPipelines: new Map(),
     sampler: device.createSampler({
       magFilter: "linear",
@@ -225,8 +241,8 @@ async function initCore(): Promise<Core> {
  */
 export type Backdrop = "pane" | "behind" | "screen";
 
-/** The uniform block: 11 vec4f slots = 44 floats (176 bytes). See `struct U` in visualizer-shaders.ts. */
-const U_FLOATS = 48;
+/** The uniform block: 13 vec4f slots = 52 floats (208 bytes). See `struct U` in visualizer-shaders.ts. */
+const U_FLOATS = 52;
 
 interface Target {
   c: Core;
@@ -248,6 +264,12 @@ interface Target {
   cur: number;
   /** Whether the feedback textures hold non-black trails that should clear when unused. */
   feedbackDirty: boolean;
+  /** Canvas-sized, for the worlds to draw into the top-left of at a lower resolution; made the
+   *  first time they do. */
+  lowRes: { size: [number, number]; tex: GPUTexture; view: GPUTextureView; bind: GPUBindGroup } | null;
+  /** GPU timestamps, one frame's at a time: [0] the frame's first pass begins, [1] the world pass
+   *  begins, [2] it ends, [3] the frame's last pass ends. */
+  timer: { query: GPUQuerySet; resolve: GPUBuffer; read: GPUBuffer; busy: boolean } | null;
 }
 
 export class VisualizerView {
@@ -276,6 +298,7 @@ export class VisualizerView {
   private songSeen = songSerial;
   private beatSign = 1;
   private wasHighPulse = false;
+  private readonly renderScale = new RenderScale();
   private themeCheckedAt = -Infinity;
   private lightTheme = false;
   /** The canvas's size in device pixels, as last laid out. */
@@ -311,6 +334,7 @@ export class VisualizerView {
         clearTimeout(this.stopTimer);
         this.stopTimer = null;
       }
+      this.renderScale.reset();
       void this.start();
     } else {
       // Out of sight, there is nothing to ask for the GPU for; showing again asks at once.
@@ -322,9 +346,13 @@ export class VisualizerView {
         this.stopTimer = null;
         cancelAnimationFrame(this.raf);
         this.raf = 0;
-        // Out of sight: the feedback textures go back.
+        // Out of sight: the feedback and low-resolution textures go back.
         this.target?.frames?.tex.forEach((x) => x.destroy());
-        if (this.target) this.target.frames = null;
+        this.target?.lowRes?.tex.destroy();
+        if (this.target) {
+          this.target.frames = null;
+          this.target.lowRes = null;
+        }
       }, FADE_MS);
     }
   }
@@ -413,6 +441,18 @@ export class VisualizerView {
           frames: null,
           cur: 0,
           feedbackDirty: false,
+          lowRes: null,
+          timer: c.timestamps
+            ? {
+                query: c.device.createQuerySet({ type: "timestamp", count: 4 }),
+                resolve: c.device.createBuffer({
+                  size: 32,
+                  usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+                }),
+                read: c.device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+                busy: false,
+              }
+            : null,
         };
       }
     } catch (e) {
@@ -502,6 +542,32 @@ export class VisualizerView {
     return t.frames;
   }
 
+  /** The canvas-sized texture the worlds draw into at a lower resolution. */
+  private sizeLowRes(t: Target, w: number, h: number) {
+    if (t.lowRes && t.lowRes.size[0] === w && t.lowRes.size[1] === h) return t.lowRes;
+    t.lowRes?.tex.destroy();
+    const { device } = t.c;
+    const tex = device.createTexture({
+      size: [w, h],
+      format: t.c.format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const view = tex.createView();
+    const bind = device.createBindGroup({
+      layout: t.c.texLayout,
+      entries: [
+        { binding: 0, resource: { buffer: t.uniforms } },
+        { binding: 1, resource: t.c.sampler },
+        { binding: 2, resource: view },
+        { binding: 3, resource: { buffer: t.waveBuf } },
+        { binding: 4, resource: { buffer: t.bandsBuf } },
+        { binding: 5, resource: { buffer: t.peaksBuf } },
+      ],
+    });
+    t.lowRes = { size: [w, h], tex, view, bind };
+    return t.lowRes;
+  }
+
   private draw(t: Target, now: number) {
     try {
       this.frame(t, now);
@@ -528,9 +594,9 @@ export class VisualizerView {
       canvas.width = w;
       canvas.height = h;
     }
-    const scale = Math.min(1, Math.sqrt(FEEDBACK_MAX_PX / (w * h)));
-    const fw = Math.max(1, Math.round(w * scale));
-    const fh = Math.max(1, Math.round(h * scale));
+    const fbScale = Math.min(1, Math.sqrt(FEEDBACK_MAX_PX / (w * h)));
+    const fw = Math.max(1, Math.round(w * fbScale));
+    const fh = Math.max(1, Math.round(h * fbScale));
     const frames = this.sizeFrames(t, fw, fh);
 
     // The theme changes rarely; reading styles every frame would be waste.
@@ -588,12 +654,17 @@ export class VisualizerView {
     const wb = sf.to;
     const fading = sf.blend < 0.999 && (wa.world !== wb.world || wa.palette !== wb.palette);
 
+    this.renderScale.setWorld(wb.world);
+    const scale = this.renderScale.scale;
+    const sw = scale < 1 ? Math.max(1, Math.round(w * scale)) : w;
+    const sh = scale < 1 ? Math.max(1, Math.round(h * scale)) : h;
+
     // prettier-ignore
     this.u.set([
       // [0..3] res_time
       fw, fh, time, dt * 60,
       // [4..7] screen_aux
-      w, h, opaque ? 1 : 0, sf.blend,
+      sw, sh, opaque ? 1 : 0, sf.blend,
       // [8..11] audio
       bass, lowMid, highMid, treb,
       // [12..15] dynamics
@@ -614,6 +685,8 @@ export class VisualizerView {
       wb.speed, wb.intensity, wb.hueOffset, fading ? 1 : 0,
       // [44..47] slow
       this.slowCentroid, this.slowLevel, 0, 0,
+      // [48..51] view
+      w, h, sw / w, 0,
     ]);
 
     const { device } = t.c;
@@ -637,6 +710,10 @@ export class VisualizerView {
     const encoder = device.createCommandEncoder();
     const useFeedback = m.trail > 0.005;
     let presentIdx = t.cur;
+    // This frame is timed unless the last timed one hasn't been read back yet.
+    const timer = t.timer && !t.timer.busy ? t.timer : null;
+    const stamps = (begin?: number, end?: number): GPURenderPassTimestampWrites | undefined =>
+      timer ? { querySet: timer.query, beginningOfPassWriteIndex: begin, endOfPassWriteIndex: end } : undefined;
 
     if (useFeedback) {
       const next = 1 - t.cur;
@@ -649,6 +726,7 @@ export class VisualizerView {
             storeOp: "store",
           },
         ],
+        timestampWrites: stamps(0),
       });
       feedback.setPipeline(t.c.warp);
       feedback.setBindGroup(0, frames.texBind[t.cur]);
@@ -677,24 +755,43 @@ export class VisualizerView {
       t.feedbackDirty = false;
     }
 
-    const screen = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: t.context.getCurrentTexture().createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-    });
-    if (fading) {
-      screen.setPipeline(getWorldPipeline(t.c, wa.world));
-      screen.setBindGroup(0, frames.texBindPrev[presentIdx]);
+    const passOnto = (view: GPUTextureView, loadOp: GPULoadOp, timestampWrites?: GPURenderPassTimestampWrites) =>
+      encoder.beginRenderPass({
+        colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp, storeOp: "store" }],
+        timestampWrites,
+      });
+    const drawWorlds = (pass: GPURenderPassEncoder) => {
+      if (fading) {
+        pass.setPipeline(getWorldPipeline(t.c, wa.world));
+        pass.setBindGroup(0, frames.texBindPrev[presentIdx]);
+        pass.draw(3);
+      }
+      pass.setPipeline(getWorldPipeline(t.c, wb.world));
+      pass.setBindGroup(0, frames.texBind[presentIdx]);
+      pass.draw(3);
+    };
+
+    // The worlds have a pass of their own, so the render scale can tell their cost from the rest.
+    const screenView = t.context.getCurrentTexture().createView();
+    let screen: GPURenderPassEncoder;
+    if (sw === w && sh === h) {
+      const worlds = passOnto(screenView, "clear", stamps(1, 2));
+      drawWorlds(worlds);
+      worlds.end();
+      screen = passOnto(screenView, "load", stamps(undefined, 3));
+    } else {
+      // The worlds into the low-resolution corner, then stretched over the canvas.
+      const lowRes = this.sizeLowRes(t, w, h);
+      const low = passOnto(lowRes.view, "clear", stamps(1, 2));
+      low.setViewport(0, 0, sw, sh, 0, 1);
+      low.setScissorRect(0, 0, sw, sh);
+      drawWorlds(low);
+      low.end();
+      screen = passOnto(screenView, "clear", stamps(undefined, 3));
+      screen.setPipeline(t.c.upscale);
+      screen.setBindGroup(0, lowRes.bind);
       screen.draw(3);
     }
-    screen.setPipeline(getWorldPipeline(t.c, wb.world));
-    screen.setBindGroup(0, frames.texBind[presentIdx]);
-    screen.draw(3);
     if (m.particles > 0.02) {
       screen.setPipeline(t.c.partScreen);
       screen.setBindGroup(0, t.dataBind);
@@ -702,7 +799,27 @@ export class VisualizerView {
     }
     screen.end();
 
+    if (timer) {
+      encoder.resolveQuerySet(timer.query, 0, 4, timer.resolve, 0);
+      encoder.copyBufferToBuffer(timer.resolve, 0, timer.read, 0, 32);
+    }
     device.queue.submit([encoder.finish()]);
+
+    if (timer) {
+      timer.busy = true;
+      const first = useFeedback ? 0 : 1;
+      const drawnAt = sw / w;
+      timer.read
+        .mapAsync(GPUMapMode.READ)
+        .then(() => {
+          const ns = new BigInt64Array(timer.read.getMappedRange().slice(0));
+          timer.read.unmap();
+          const ms = (from: number, to: number) => Math.max(0, Number(ns[to] - ns[from]) / 1e6);
+          this.renderScale.observe({ frameMs: ms(first, 3), worldMs: ms(1, 2), scale: drawnAt });
+        })
+        .catch((e) => console.error("visualizer: could not read a frame's GPU time", e))
+        .finally(() => (timer.busy = false));
+    }
   }
 }
 
