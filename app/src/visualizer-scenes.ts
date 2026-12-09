@@ -1,10 +1,13 @@
-// The visualizer's worlds and scenes: 12 distinct visual engines (3D synthwave landscapes,
-// raymarched tunnels and lattices, kaleidoscopic mandalas, circular spectrum equalizers,
-// gravitational black holes, auroras, live Julia fractals, plasma lightning, 3D particle
-// constellations, iridescent liquid chrome, and multi-mode MilkDrop feedback warps).
+// The visualizer's worlds and scenes: 32 distinct visual engines spanning 3D synthwave
+// landscapes, raymarched tunnels/lattices/tori, kaleidoscopes, circular equalizers, black holes,
+// eclipses, auroras, live Julia fractals, plasma lightning, 3D constellations, liquid chrome,
+// DNA helices, digital rain, Chladni cymatics, Voronoi cells, metaballs, laser shows,
+// topographic maps, vector CRT scopes, infinity mirrors, wireframe oceans, spirographs,
+// fireworks, hexagonal LED walls, prism caustics, sonar radar, neon skylines, hyperspace warp,
+// sacred Girih tilings, and multi-mode MilkDrop feedback warps.
 // Pure, so it can be tested without a GPU (visualizer-render.ts draws them).
 
-export const WORLD_COUNT = 12;
+export const WORLD_COUNT = 32;
 export const PALETTE_COUNT = 12;
 
 export const WORLD_NAMES = [
@@ -20,9 +23,29 @@ export const WORLD_NAMES = [
   "Constellation",
   "Liquid Chrome",
   "MilkDrop Hyper-Warp",
+  "DNA Helix",
+  "Audio Matrix",
+  "Cymatics",
+  "Voronoi Cells",
+  "Metaballs",
+  "Laser Show",
+  "Topographic",
+  "Vector Scope",
+  "Solar Eclipse",
+  "Infinity Mirror",
+  "Ocean Waves",
+  "Spirograph",
+  "Fireworks",
+  "Hex Hive",
+  "Prism Caustics",
+  "Radar Sweep",
+  "3D Torus",
+  "City Skyline",
+  "Warp Speed",
+  "Sacred Tiling",
 ] as const;
 
-export type WorldId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+export type WorldId = number;
 
 /** How a scene looks and moves. Rates are per 60 Hz frame. */
 export interface Scene {
@@ -251,6 +274,266 @@ const WORLD_SPECS: readonly WorldSpec[] = [
     zoom: [1.01, 1.036],
     decay: [0.935, 0.972],
     speed: [0.85, 1.35],
+  },
+  // 12: DNA Helix — 3D bioluminescent double helix with spectrum rungs
+  {
+    palettes: [2, 0, 8, 6, 5, 4],
+    symmetries: [6, 8],
+    trail: [0.1, 0.2],
+    particles: [0.4, 0.65],
+    particleMode: 2,
+    warpKinds: [5, 4],
+    waveModes: [2, 3],
+    zoom: [1.006, 1.014],
+    decay: [0.84, 0.89],
+    speed: [0.8, 1.25],
+  },
+  // 13: Audio Matrix — cyberpunk falling digital rain tied to 64 FFT bands
+  {
+    palettes: [4, 2, 0, 8, 9, 10],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.15, 0.35],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [0],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.85, 1.35],
+  },
+  // 14: Cymatics — Chladni acoustic resonance plate standing waves
+  {
+    palettes: [7, 1, 5, 0, 8, 11],
+    symmetries: [6, 8, 10],
+    trail: [0.12, 0.22],
+    particles: [0.25, 0.45],
+    particleMode: 3,
+    warpKinds: [5, 1],
+    waveModes: [1, 4],
+    zoom: [1.004, 1.012],
+    decay: [0.84, 0.9],
+    speed: [0.75, 1.2],
+  },
+  // 15: Voronoi Cells — bioluminescent cellular membranes & glowing nuclei
+  {
+    palettes: [2, 8, 5, 6, 3, 11],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.2, 0.4],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [1],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.75, 1.2],
+  },
+  // 16: Metaballs — 3D-lit liquid neon lava-lamp blobs fusing & splitting
+  {
+    palettes: [1, 3, 10, 6, 0, 11],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.2, 0.4],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [1],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.8, 1.25],
+  },
+  // 17: Laser Show — volumetric arena concert beams, fans & haze
+  {
+    palettes: [0, 4, 9, 10, 11, 6],
+    symmetries: [6, 8],
+    trail: [0.14, 0.24],
+    particles: [0.35, 0.6],
+    particleMode: 2,
+    warpKinds: [4, 5],
+    waveModes: [0, 5],
+    zoom: [1.005, 1.015],
+    decay: [0.82, 0.88],
+    speed: [0.9, 1.4],
+  },
+  // 18: Topographic — glowing cartographic elevation isolines
+  {
+    palettes: [2, 7, 8, 1, 0, 4],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.15, 0.3],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [0],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.7, 1.15],
+  },
+  // 19: Vector Scope — retro CRT phosphor X-Y Lissajous oscilloscope
+  {
+    palettes: [4, 2, 0, 8, 1, 7],
+    symmetries: [4, 6],
+    trail: [0.22, 0.35],
+    particles: [0.0, 0.12],
+    particleMode: 3,
+    warpKinds: [5],
+    waveModes: [3, 0],
+    zoom: [1.0, 1.003],
+    decay: [0.86, 0.91],
+    speed: [0.85, 1.2],
+  },
+  // 20: Solar Eclipse — total eclipse corona, prominence loops & diamond ring
+  {
+    palettes: [1, 7, 9, 6, 8, 3],
+    symmetries: [6, 8],
+    trail: [0.08, 0.16],
+    particles: [0.55, 0.8],
+    particleMode: 0,
+    warpKinds: [3, 5],
+    waveModes: [1],
+    zoom: [1.008, 1.018],
+    decay: [0.82, 0.87],
+    speed: [0.75, 1.15],
+  },
+  // 21: Infinity Mirror — nested rotating neon polygonal portal corridor
+  {
+    palettes: [0, 10, 6, 9, 4, 11],
+    symmetries: [4, 6, 8],
+    trail: [0.12, 0.22],
+    particles: [0.4, 0.65],
+    particleMode: 1,
+    warpKinds: [3, 0],
+    waveModes: [1, 4],
+    zoom: [1.02, 1.04],
+    decay: [0.83, 0.89],
+    speed: [0.85, 1.35],
+  },
+  // 22: Ocean Waves — 3D perspective glowing wireframe sea & moonlight
+  {
+    palettes: [8, 2, 0, 3, 6, 10],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.25, 0.45],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [0],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.8, 1.25],
+  },
+  // 23: Spirograph — precision hypotrochoid / guilloche laser rosettes
+  {
+    palettes: [5, 0, 3, 11, 7, 10],
+    symmetries: [5, 6, 7, 8, 10],
+    trail: [0.16, 0.28],
+    particles: [0.15, 0.35],
+    particleMode: 3,
+    warpKinds: [0, 1, 5],
+    waveModes: [4, 3],
+    zoom: [1.006, 1.016],
+    decay: [0.86, 0.91],
+    speed: [0.75, 1.2],
+  },
+  // 24: Fireworks — audio-triggered bursting pyrotechnic shells
+  {
+    palettes: [1, 5, 11, 3, 0, 10],
+    symmetries: [8, 10],
+    trail: [0.22, 0.34],
+    particles: [0.55, 0.8],
+    particleMode: 3,
+    warpKinds: [4, 5],
+    waveModes: [4, 1],
+    zoom: [1.004, 1.012],
+    decay: [0.85, 0.9],
+    speed: [0.85, 1.3],
+  },
+  // 25: Hex Hive — audio-reactive honeycomb LED wall & shockwaves
+  {
+    palettes: [0, 4, 1, 10, 2, 11],
+    symmetries: [6],
+    trail: [0.0, 0.0],
+    particles: [0.15, 0.35],
+    particleMode: 3,
+    warpKinds: [5],
+    waveModes: [1],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.85, 1.3],
+  },
+  // 26: Prism Caustics — RGB-dispersed optical crystal refraction web
+  {
+    palettes: [5, 8, 0, 3, 6, 10],
+    symmetries: [6, 8],
+    trail: [0.08, 0.16],
+    particles: [0.25, 0.45],
+    particleMode: 2,
+    warpKinds: [5, 1],
+    waveModes: [3, 4],
+    zoom: [1.006, 1.014],
+    decay: [0.82, 0.88],
+    speed: [0.75, 1.2],
+  },
+  // 27: Radar Sweep — tactical sonar sweep, range rings & audio target pings
+  {
+    palettes: [4, 2, 0, 8, 1, 9],
+    symmetries: [8, 12],
+    trail: [0.0, 0.0],
+    particles: [0.15, 0.3],
+    particleMode: 0,
+    warpKinds: [5],
+    waveModes: [1],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.8, 1.2],
+  },
+  // 28: 3D Torus — raymarched audio-carved sculptural glowing donut
+  {
+    palettes: [10, 0, 1, 5, 6, 7],
+    symmetries: [6, 8],
+    trail: [0.1, 0.18],
+    particles: [0.4, 0.65],
+    particleMode: 0,
+    warpKinds: [0, 5],
+    waveModes: [1, 2],
+    zoom: [1.008, 1.018],
+    decay: [0.83, 0.88],
+    speed: [0.8, 1.25],
+  },
+  // 29: City Skyline — cyberpunk equalizer metropolis & rippled water reflections
+  {
+    palettes: [10, 0, 3, 1, 6, 9],
+    symmetries: [6, 8],
+    trail: [0.0, 0.0],
+    particles: [0.3, 0.55],
+    particleMode: 2,
+    warpKinds: [5],
+    waveModes: [0],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.8, 1.25],
+  },
+  // 30: Warp Speed — hyperspace jump light-speed streaks & shock rings
+  {
+    palettes: [8, 0, 6, 5, 1, 10],
+    symmetries: [8, 12],
+    trail: [0.16, 0.28],
+    particles: [0.75, 1.0],
+    particleMode: 1,
+    warpKinds: [3],
+    waveModes: [1],
+    zoom: [1.03, 1.055],
+    decay: [0.84, 0.89],
+    speed: [0.95, 1.45],
+  },
+  // 31: Sacred Tiling — interlocking Girih Islamic star rosette mosaic
+  {
+    palettes: [7, 5, 1, 3, 2, 6],
+    symmetries: [8, 12],
+    trail: [0.0, 0.0],
+    particles: [0.15, 0.3],
+    particleMode: 3,
+    warpKinds: [5],
+    waveModes: [4],
+    zoom: [1.0, 1.0],
+    decay: [0.7, 0.75],
+    speed: [0.75, 1.2],
   },
 ];
 

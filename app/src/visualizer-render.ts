@@ -8,17 +8,18 @@
 // analyser: frames come at the display's rate, and stop with the drawing when the window is
 // hidden or minimised.
 //
-// Drawn with WebGPU across 12 distinct procedural, 3D raymarched, fractal, fluid, spectrum,
+// Drawn with WebGPU across 32 distinct procedural, 3D raymarched, fractal, fluid, spectrum,
 // particle, and multi-mode feedback worlds (visualizer-shaders.ts & visualizer-scenes.ts).
-// Feedback trails stay capped at 720p while analytic worlds and 3D particles render crisp at
-// native display resolution.
+// Each world's present shader compiles lazily on first visit and stays cached on the shared GPU
+// device, keeping startup fast and shader register pressure low. Feedback trails stay capped at
+// 720p while analytic worlds and 3D particles render crisp at native display resolution.
 //
 // If WebGPU won't start, the view says so rather than quietly showing nothing, and keeps asking
 // while it is shown: a refusal is often only until the GPU process has finished restarting.
 
 import { invoke } from "@tauri-apps/api/core";
 import { Scenes, type Scene } from "./visualizer-scenes";
-import { BANDS, PARTICLE_COUNT, SHADER, WAVE } from "./visualizer-shaders";
+import { BANDS, BASE_SHADER, PARTICLE_COUNT, WAVE, worldShader } from "./visualizer-shaders";
 
 /** Per frame from Rust (visualizer.rs): the bands, the level, the low end, the onset pulse,
  *  then the waveform. */
@@ -52,16 +53,19 @@ const FEEDBACK_FORMAT: GPUTextureFormat = "rgba16float";
  *  canvas while rendering native-resolution procedural worlds and crisp particles on top. */
 const FEEDBACK_MAX_PX = 1280 * 720;
 
+const ADD_BLEND: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
+
 interface Core {
   device: GPUDevice;
   format: GPUTextureFormat;
   texLayout: GPUBindGroupLayout;
   dataLayout: GPUBindGroupLayout;
+  texPipeLayout: GPUPipelineLayout;
   warp: GPURenderPipeline;
   wave: GPURenderPipeline;
   partFb: GPURenderPipeline;
-  present: GPURenderPipeline;
   partScreen: GPURenderPipeline;
+  worldPipelines: Map<number, GPURenderPipeline>;
   sampler: GPUSampler;
 }
 
@@ -79,6 +83,25 @@ function getCore(): Promise<Core> {
     });
   }
   return core;
+}
+
+/** Lazily compile and cache the tiny present pipeline for one visual world. */
+function getWorldPipeline(c: Core, worldId: number): GPURenderPipeline {
+  let pipe = c.worldPipelines.get(worldId);
+  if (!pipe) {
+    const module = c.device.createShaderModule({ code: worldShader(worldId) });
+    pipe = c.device.createRenderPipeline({
+      layout: c.texPipeLayout,
+      vertex: { module, entryPoint: "full_vs" },
+      fragment: {
+        module,
+        entryPoint: "present_fs",
+        targets: [{ format: c.format, blend: { color: ADD_BLEND, alpha: ADD_BLEND } }],
+      },
+    });
+    c.worldPipelines.set(worldId, pipe);
+  }
+  return pipe;
 }
 
 /** How long a view waits before asking for the GPU again, at first and at most. Just after the
@@ -100,7 +123,7 @@ async function initCore(): Promise<Core> {
     views.forEach((v) => v.restart());
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
-  const module = device.createShaderModule({ code: SHADER });
+  const module = device.createShaderModule({ code: BASE_SHADER });
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
 
   const texLayout = device.createBindGroupLayout({
@@ -124,13 +147,13 @@ async function initCore(): Promise<Core> {
 
   const texPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [texLayout] });
   const dataPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [dataLayout] });
-  const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
 
   return {
     device,
     format,
     texLayout,
     dataLayout,
+    texPipeLayout,
     warp: device.createRenderPipeline({
       layout: texPipeLayout,
       vertex: { module, entryPoint: "full_vs" },
@@ -142,7 +165,7 @@ async function initCore(): Promise<Core> {
       fragment: {
         module,
         entryPoint: "wave_fs",
-        targets: [{ format: FEEDBACK_FORMAT, blend: { color: add, alpha: add } }],
+        targets: [{ format: FEEDBACK_FORMAT, blend: { color: ADD_BLEND, alpha: ADD_BLEND } }],
       },
       primitive: { topology: "triangle-strip" },
     }),
@@ -152,13 +175,8 @@ async function initCore(): Promise<Core> {
       fragment: {
         module,
         entryPoint: "part_fb_fs",
-        targets: [{ format: FEEDBACK_FORMAT, blend: { color: add, alpha: add } }],
+        targets: [{ format: FEEDBACK_FORMAT, blend: { color: ADD_BLEND, alpha: ADD_BLEND } }],
       },
-    }),
-    present: device.createRenderPipeline({
-      layout: texPipeLayout,
-      vertex: { module, entryPoint: "full_vs" },
-      fragment: { module, entryPoint: "present_fs", targets: [{ format }] },
     }),
     partScreen: device.createRenderPipeline({
       layout: dataPipeLayout,
@@ -166,9 +184,10 @@ async function initCore(): Promise<Core> {
       fragment: {
         module,
         entryPoint: "part_screen_fs",
-        targets: [{ format, blend: { color: add, alpha: add } }],
+        targets: [{ format, blend: { color: ADD_BLEND, alpha: ADD_BLEND } }],
       },
     }),
+    worldPipelines: new Map(),
     sampler: device.createSampler({
       magFilter: "linear",
       minFilter: "linear",
@@ -189,13 +208,14 @@ async function initCore(): Promise<Core> {
  */
 export type Backdrop = "pane" | "behind" | "screen";
 
-/** The uniform block: 13 vec4f slots = 52 floats (208 bytes). See `struct U` in visualizer-shaders.ts. */
-const U_FLOATS = 52;
+/** The uniform block: 11 vec4f slots = 44 floats (176 bytes). See `struct U` in visualizer-shaders.ts. */
+const U_FLOATS = 44;
 
 interface Target {
   c: Core;
   context: GPUCanvasContext;
   uniforms: GPUBuffer;
+  uniformsPrev: GPUBuffer;
   waveBuf: GPUBuffer;
   bandsBuf: GPUBuffer;
   peaksBuf: GPUBuffer;
@@ -205,6 +225,7 @@ interface Target {
     tex: GPUTexture[];
     views: GPUTextureView[];
     texBind: GPUBindGroup[];
+    texBindPrev: GPUBindGroup[];
   } | null;
   /** Which of the two textures holds the last frame. */
   cur: number;
@@ -223,6 +244,7 @@ export class VisualizerView {
   private target: Target | null = null;
   private readonly scenes: Scenes;
   private readonly u = new Float32Array(U_FLOATS);
+  private readonly uPrev = new Float32Array(U_FLOATS);
   private readonly peaks = new Float32Array(BANDS);
   private lastNow = 0;
   private waveHue = Math.random();
@@ -331,6 +353,10 @@ export class VisualizerView {
           size: U_FLOATS * 4,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
+        const uniformsPrev = c.device.createBuffer({
+          size: U_FLOATS * 4,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
         const waveBuf = c.device.createBuffer({
           size: WAVE * 4,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -356,6 +382,7 @@ export class VisualizerView {
           c,
           context,
           uniforms,
+          uniformsPrev,
           waveBuf,
           bandsBuf,
           peaksBuf,
@@ -428,20 +455,25 @@ export class VisualizerView {
       })
     );
     const views = tex.map((x) => x.createView());
-    const texBind = views.map((view) =>
+    const makeBind = (buf: GPUBuffer, view: GPUTextureView) =>
       device.createBindGroup({
         layout: t.c.texLayout,
         entries: [
-          { binding: 0, resource: { buffer: t.uniforms } },
+          { binding: 0, resource: { buffer: buf } },
           { binding: 1, resource: t.c.sampler },
           { binding: 2, resource: view },
           { binding: 3, resource: { buffer: t.waveBuf } },
           { binding: 4, resource: { buffer: t.bandsBuf } },
           { binding: 5, resource: { buffer: t.peaksBuf } },
         ],
-      })
-    );
-    t.frames = { size: [w, h], tex, views, texBind };
+      });
+    t.frames = {
+      size: [w, h],
+      tex,
+      views,
+      texBind: views.map((v) => makeBind(t.uniforms, v)),
+      texBindPrev: views.map((v) => makeBind(t.uniformsPrev, v)),
+    };
     t.cur = 0;
     t.feedbackDirty = false;
     return t.frames;
@@ -523,6 +555,7 @@ export class VisualizerView {
     const m = sf.mixed;
     const wa = sf.from;
     const wb = sf.to;
+    const fading = sf.blend < 0.999 && (wa.world !== wb.world || wa.palette !== wb.palette);
 
     // prettier-ignore
     this.u.set([
@@ -544,18 +577,26 @@ export class VisualizerView {
       m.waveMode, m.waveSize, m.cx, m.cy,
       // [32..35] layers
       m.trail, m.particles, m.particleMode, this.beatSign,
-      // [36..39] worldA0
-      wa.world, wa.palette, wa.variant, wa.symmetry,
-      // [40..43] worldA1
-      wa.speed, wa.intensity, wa.hueOffset, 0,
-      // [44..47] worldB0
+      // [36..39] world0
       wb.world, wb.palette, wb.variant, wb.symmetry,
-      // [48..51] worldB1
-      wb.speed, wb.intensity, wb.hueOffset, 0,
+      // [40..43] world1 (role: 0 steady state, +1 incoming during crossfade)
+      wb.speed, wb.intensity, wb.hueOffset, fading ? 1 : 0,
     ]);
 
     const { device } = t.c;
     device.queue.writeBuffer(t.uniforms, 0, this.u);
+    if (fading) {
+      this.uPrev.set(this.u);
+      this.uPrev[36] = wa.world;
+      this.uPrev[37] = wa.palette;
+      this.uPrev[38] = wa.variant;
+      this.uPrev[39] = wa.symmetry;
+      this.uPrev[40] = wa.speed;
+      this.uPrev[41] = wa.intensity;
+      this.uPrev[42] = wa.hueOffset;
+      this.uPrev[43] = -1; // outgoing crossfade pass
+      device.queue.writeBuffer(t.uniformsPrev, 0, this.uPrev);
+    }
     device.queue.writeBuffer(t.waveBuf, 0, latest, BANDS + 3, WAVE);
     device.queue.writeBuffer(t.bandsBuf, 0, latest, 0, BANDS);
     device.queue.writeBuffer(t.peaksBuf, 0, this.peaks);
@@ -613,7 +654,12 @@ export class VisualizerView {
         },
       ],
     });
-    screen.setPipeline(t.c.present);
+    if (fading) {
+      screen.setPipeline(getWorldPipeline(t.c, wa.world));
+      screen.setBindGroup(0, frames.texBindPrev[presentIdx]);
+      screen.draw(3);
+    }
+    screen.setPipeline(getWorldPipeline(t.c, wb.world));
     screen.setBindGroup(0, frames.texBind[presentIdx]);
     screen.draw(3);
     if (m.particles > 0.02) {
