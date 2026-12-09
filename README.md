@@ -113,8 +113,8 @@ anywhere in it.
   be re-timed later without hearing it again.
 - **A music visualizer** *(Settings → Visualizer)*, drawn on the graphics card (WebGPU) in
   the manner of MilkDrop and the old iTunes visualizer: each frame flows on from the last,
-  zooming, turning and rippling with the beat, the waveform drawn fresh into it, and the
-  picture drifts into a new scene every so often. The spectrum and waveform are taken from
+  zooming, turning and rippling with the beat, the waveform drawn fresh into it, and each
+  new song drifts into a new scene. The spectrum and waveform are taken from
   what the speaker is playing, in time with it. It can run in three places:
   - in the lyrics pane when a song has no lyrics (on by default);
   - behind the whole window, dimmed under the UI;
