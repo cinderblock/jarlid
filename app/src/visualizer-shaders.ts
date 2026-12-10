@@ -3,6 +3,7 @@
 // (`worldShader(id)`) compiled lazily on first visit, so startup stays instantaneous and GPU
 // pipelines stay small and fast.
 
+import { CUE_SLOTS } from "./visualizer-beat";
 import { WORLDS_1 } from "./visualizer-worlds-1";
 import { WORLDS_2 } from "./visualizer-worlds-2";
 import { WORLDS_3 } from "./visualizer-worlds-3";
@@ -42,6 +43,14 @@ struct U {
   slow: vec4f,
   // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res), w = unused
   view: vec4f,
+  // [52..55] The song's beats, known ahead (visualizer-beat.ts): x = the way to the next beat
+  // (0 on a beat, rising to 1), y = beat clock (beats so far plus x), z = how hard the next beat
+  // hits (0..1), w = 1 once the song's beats are known, 0 before (then x, y, z are 0).
+  beat: vec4f,
+  // [56..79] Launches timed to land on beats, one per slot: x = seconds since its pop (negative
+  // on the way up, -1000 when idle), y = how long the way up is, z = a seed (0..1), w = strength:
+  // the accent (0..1), plus 1 where the song lifts (a drop, a chorus coming in).
+  cues: array<vec4f, ${CUE_SLOTS}>,
 };
 
 struct WorldParams {
@@ -117,6 +126,12 @@ fn fbm2(p_in: vec2f) -> f32 {
     amp *= 0.5;
   }
   return sum;
+}
+
+// Builds toward the next beat: 0 just after one, reaching 1 as the next arrives, as strong as
+// that beat hits. \`sharp\` holds it back until late (1 = linear). 0 until the song's beats are known.
+fn windup(sharp: f32) -> f32 {
+  return u.beat.w * pow(u.beat.x, sharp) * (0.35 + 0.65 * u.beat.z);
 }
 
 fn band_at(x: f32) -> f32 {

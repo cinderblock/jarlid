@@ -50,7 +50,7 @@ const MAX_BPM: f64 = 200.0;
 /// else. Two one-pole filters give three bands.
 const LOW_HZ: f64 = 200.0;
 const HIGH_HZ: f64 = 4000.0;
-const BANDS: usize = 3;
+pub(crate) const BANDS: usize = 3;
 
 /// Log compression applied to per-band RMS before differencing.
 ///

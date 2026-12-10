@@ -246,7 +246,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let val = band_at(band_u);
   let pk = peak_at(band_u);
 
-  let r0 = 0.18 + 0.028 * bass + 0.022 * pulse;
+  let r0 = 0.18 + 0.028 * bass + 0.022 * pulse - 0.03 * windup(3.0);
   let bar_len = (0.04 + val * 0.42 * wp.intensity);
   let r_tip = r0 + bar_len;
   let r_peak = r0 + (0.055 + pk * 0.42 * wp.intensity);
@@ -277,7 +277,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   col += (pal(wp.palette, wp.hueOffset + 0.1) + vec3f(0.25)) * base_ring;
 
   for (var k = 0; k < 3; k++) {
-    let phase = fract(u.clocks.w * 0.35 + f32(k) / 3.0);
+    // Once the song's beats are known, each beat sends a wave out: this one k beats ago.
+    let phase = mix(fract(u.clocks.w * 0.35 + f32(k) / 3.0), (u.beat.x + f32(k)) / 3.0, u.beat.w);
     let sw_r = r0 + phase * 0.85;
     let sw = exp(-abs(r - sw_r) * 70.0) * (1.0 - phase) * (0.2 + 0.55 * pulse + 0.25 * treb);
     col += pal(wp.palette, wp.hueOffset + 0.3 + phase * 0.4) * sw;

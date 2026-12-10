@@ -343,7 +343,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let fe = f32(e);
     let origin = emitters[e];
     let sweep = sin(t * (0.9 + fe * 0.23) + fe * 2.0) * 0.55;
-    let fan_spread = 0.2 + 0.1 * sin(beat_t * 0.7 + fe * 1.9);
+    // Drawn in as the next beat nears, sprung open on it.
+    let fan_spread = (0.2 + 0.1 * sin(beat_t * 0.7 + fe * 1.9)) * (1.0 - 0.7 * windup(2.5));
 
     for (var r_i = 0; r_i < 5; r_i++) {
       let fr = (f32(r_i) - 2.0) / 2.0;

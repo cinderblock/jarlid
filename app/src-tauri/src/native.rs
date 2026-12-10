@@ -460,6 +460,7 @@ async fn attach(
                         emit_state(&app, "engine://mode", json!({ "mode": name }));
                     }
                     Event::TrackStarted(track) => {
+                        crate::visualizer::track_started(&app, &track);
                         // The UI wants a big image and a smaller fallback, exactly as before.
                         let art = |min: u32| {
                             pandora::models::art_at_least(track.art(), min)

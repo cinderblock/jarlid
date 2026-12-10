@@ -21,19 +21,23 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { BEAT_LEN, BeatFeed, CUE_SLOTS } from "./visualizer-beat";
 import { RenderScale } from "./visualizer-scale";
 import { Scenes, type Scene } from "./visualizer-scenes";
 import { BANDS, BASE_SHADER, PARTICLE_COUNT, WAVE, worldShader } from "./visualizer-shaders";
 
 /** Per frame from Rust (visualizer.rs): the bands, the level, the low end, the onset pulse,
- *  then the waveform. */
-const FRAME_LEN = BANDS + 3 + WAVE;
+ *  the waveform, then where the song's beats are (visualizer-beat.ts). */
+const FRAME_LEN = BANDS + 3 + WAVE + BEAT_LEN;
+const BEAT_AT = BANDS + 3 + WAVE;
 /** Matches the views' fade in styles.css, so drawing stops only once it is out of sight. */
 const FADE_MS = 600;
 
 // ---- the analysis feed, one per page -----------------------------------------------
 
 let latest = new Float32Array(FRAME_LEN);
+/** When `latest` was asked for (`performance.now()`): its beat timings are as of then. */
+let latestAt = 0;
 let asking = false;
 /** Why the last question failed, for the views to stop on rather than ask again forever. */
 let feedError: unknown = null;
@@ -43,8 +47,12 @@ let feedError: unknown = null;
 function pull() {
   if (asking) return;
   asking = true;
+  const askedAt = performance.now();
   invoke<ArrayBuffer>("visualizer_frame")
-    .then((data) => (latest = new Float32Array(data)))
+    .then((data) => {
+      latest = new Float32Array(data);
+      latestAt = askedAt;
+    })
     .catch((e) => (feedError = e))
     .finally(() => (asking = false));
 }
@@ -241,8 +249,10 @@ async function initCore(): Promise<Core> {
  */
 export type Backdrop = "pane" | "behind" | "screen";
 
-/** The uniform block: 13 vec4f slots = 52 floats (208 bytes). See `struct U` in visualizer-shaders.ts. */
-const U_FLOATS = 52;
+/** The uniform block: 14 vec4f slots and the cue slots = 80 floats (320 bytes). See `struct U`
+ *  in visualizer-shaders.ts. */
+const U_CUES = 56;
+const U_FLOATS = U_CUES + 4 * CUE_SLOTS;
 
 interface Target {
   c: Core;
@@ -296,8 +306,7 @@ export class VisualizerView {
   private slowLevel = 0;
   /** The song this view's scene belongs to (`songSerial`). */
   private songSeen = songSerial;
-  private beatSign = 1;
-  private wasHighPulse = false;
+  private readonly beats = new BeatFeed();
   private readonly renderScale = new RenderScale();
   private themeCheckedAt = -Infinity;
   private lightTheme = false;
@@ -625,7 +634,14 @@ export class VisualizerView {
     const treb = mean(latest, 44, BANDS);
     const level = latest[BANDS];
     const low = latest[BANDS + 1];
-    const pulse = latest[BANDS + 2];
+    // The beat timings as of now, not as of when they were asked for.
+    const beatBlock = latest.slice(BEAT_AT, BEAT_AT + BEAT_LEN);
+    const age = Math.max(0, now - latestAt) / 1000;
+    beatBlock[1] += age;
+    for (let k = 5; k < BEAT_LEN; k += 3) beatBlock[k] -= age;
+    const playing = beatBlock[0] > 0.5 || level > 0.01;
+    const beat = this.beats.step(beatBlock, latest[BANDS + 2], time, playing);
+    const pulse = beat.pulse;
     const centroid = weightSum > 1e-4 ? weightedIdx / weightSum : 0.35;
 
     // Audio-reactive phase clocks: surge on beats and bass, drift calmly in quiet passages
@@ -633,12 +649,6 @@ export class VisualizerView {
     this.energyClock += dt * (0.45 + 1.15 * level + 0.85 * pulse);
     this.bassClock += dt * (0.35 + 1.35 * bass + 1.45 * pulse);
     this.beatPhase += dt * (0.3 + 2.0 * pulse);
-    if (pulse > 0.65 && !this.wasHighPulse) {
-      this.beatSign = -this.beatSign;
-      this.wasHighPulse = true;
-    } else if (pulse < 0.35) {
-      this.wasHighPulse = false;
-    }
 
     const slowK = 1 - Math.exp(-dt / 2.5);
     this.slowCentroid += (centroid - this.slowCentroid) * slowK;
@@ -678,7 +688,7 @@ export class VisualizerView {
       // [28..31] emit
       m.waveMode, m.waveSize, m.cx, m.cy,
       // [32..35] layers
-      m.trail, m.particles, m.particleMode, this.beatSign,
+      m.trail, m.particles, m.particleMode, beat.sign,
       // [36..39] world0
       wb.world, wb.palette, wb.variant, wb.symmetry,
       // [40..43] world1 (role: 0 steady state, +1 incoming during crossfade)
@@ -687,7 +697,10 @@ export class VisualizerView {
       this.slowCentroid, this.slowLevel, 0, 0,
       // [48..51] view
       w, h, sw / w, 0,
+      // [52..55] beat
+      ...beat.beat,
     ]);
+    this.beats.writeSlots(this.u, U_CUES, time);
 
     const { device } = t.c;
     device.queue.writeBuffer(t.uniforms, 0, this.u);

@@ -9,7 +9,11 @@
 //! - the low end (kick and bass), 0..1;
 //! - an onset pulse that jumps on a sharp rise in the low end and decays;
 //! - [`WAVE`] points of the waveform itself, the last ~20 ms, scaled to the song's recent peak
-//!   so a quiet song's wave is as tall as a loud one's.
+//!   so a quiet song's wave is as tall as a loud one's;
+//! - where the song's beats are, before and after the moment heard ([`BEAT_LEN`] values): the
+//!   song is decoded and its beats tracked once it starts (the lyric editor's analysis,
+//!   [`crate::timeline::envelope_of`]), so the page can land things on a beat rather than
+//!   react a moment after it.
 //!
 //! The page asks with [`visualizer_frame`] once per animation frame, the way a Web Audio page
 //! polls its analyser. So frames come at the display's own rate (144 a second on a 144 Hz
@@ -66,12 +70,86 @@ pub const WAVE: usize = 256;
 const WAVE_STEP: usize = 4;
 /// How fast the waveform's scale forgets a loud moment, per second (as a factor).
 const WAVE_PEAK_FALL_PER_S: f32 = 0.5;
+/// Upcoming cues sent each frame.
+pub const CUES_AHEAD: usize = 6;
+/// The beat block: whether the song's beats are known, seconds since the last cue, its accent,
+/// whether it was a lift, the cue count (index of the last plus the way to the next), then for
+/// each of the next [`CUES_AHEAD`]: seconds until it, its accent, whether it is a lift.
+pub const BEAT_LEN: usize = 5 + 3 * CUES_AHEAD;
 /// Floats per frame sent to the page.
-pub const FRAME_LEN: usize = BANDS + 3 + WAVE;
+pub const FRAME_LEN: usize = BANDS + 3 + WAVE + BEAT_LEN;
+/// How long the song clock takes to settle onto the engine's position, in seconds.
+const SONG_CLOCK_EASE_S: f64 = 0.5;
+/// The engine's position is a reading from up to one of its polls ago (50 ms): on average half
+/// that behind.
+const POSITION_LAG_S: f64 = 0.025;
+/// Further than this from the engine's position is a seek or a new song: jump, don't ease.
+const SONG_CLOCK_SNAP_S: f64 = 0.25;
+/// Stands in for "no cue" in the seconds sent: far enough that nothing waits on it.
+const FAR_S: f32 = 1000.0;
 
-/// Each webview's analysis, by its label.
+/// Each webview's analysis, by its label, and the playing song's beats, shared.
 #[derive(Default)]
-pub struct VisualizerCtl(Mutex<HashMap<String, Arc<Mutex<Analyser>>>>);
+pub struct VisualizerCtl {
+    pages: Mutex<HashMap<String, Arc<Mutex<Analyser>>>>,
+    song: Arc<Mutex<Song>>,
+}
+
+/// The song playing, and its beats once they're worked out.
+#[derive(Default)]
+struct Song {
+    track: Option<pandora::Track>,
+    /// Asked for already, so it is worked out once.
+    asked: bool,
+    cues: Option<Arc<crate::timeline::Envelope>>,
+}
+
+/// A new song has started: its beats are worked out once a visualizer asks for a frame.
+pub fn track_started(app: &tauri::AppHandle, track: &pandora::Track) {
+    let ctl = app.state::<VisualizerCtl>();
+    let mut song = ctl.song.lock().unwrap_or_else(|e| e.into_inner());
+    *song = Song {
+        track: Some(track.clone()),
+        ..Song::default()
+    };
+}
+
+/// The playing song's cues, once known. The first ask starts working them out.
+fn song_cues(
+    app: &tauri::AppHandle,
+    ctl: &VisualizerCtl,
+) -> Option<Arc<crate::timeline::Envelope>> {
+    let mut song = ctl.song.lock().unwrap_or_else(|e| e.into_inner());
+    if song.cues.is_some() || song.asked {
+        return song.cues.clone();
+    }
+    let track = song.track.clone()?;
+    song.asked = true;
+    let (app, slot) = (app.clone(), Arc::clone(&ctl.song));
+    tauri::async_runtime::spawn(async move {
+        let Some(engine) = app.state::<NativeEngine>().try_engine() else {
+            return;
+        };
+        match crate::timeline::envelope_of(&app, &engine, &track).await {
+            Ok(env) => {
+                let mut song = slot.lock().unwrap_or_else(|e| e.into_inner());
+                // Still the same song: a skip while it was worked out leaves the new one alone.
+                if song
+                    .track
+                    .as_ref()
+                    .is_some_and(|t| t.pandora_id == track.pandora_id)
+                {
+                    song.cues = Some(env);
+                }
+            }
+            Err(e) => eprintln!(
+                "[visualizer] could not find the beats of {}: {e}",
+                track.song_title
+            ),
+        }
+    });
+    None
+}
 
 /// The next frame for the asking webview: [`FRAME_LEN`] little-endian `f32`s. Async so it runs
 /// off the main thread.
@@ -82,17 +160,24 @@ pub async fn visualizer_frame(
     native: tauri::State<'_, NativeEngine>,
 ) -> Result<Response, String> {
     let analyser = {
-        let mut all = ctl.0.lock().map_err(|e| e.to_string())?;
+        let mut all = ctl.pages.lock().map_err(|e| e.to_string())?;
         let one = all
             .entry(webview.label().to_string())
             .or_insert_with(|| Arc::new(Mutex::new(Analyser::new())));
         Arc::clone(one)
     };
-    let scope = native.try_engine().and_then(|e| e.scope());
-    let out = analyser
-        .lock()
-        .map_err(|e| e.to_string())?
-        .next(scope.as_deref(), Instant::now());
+    let engine = native.try_engine();
+    let scope = engine.as_ref().and_then(|e| e.scope());
+    let env = song_cues(webview.app_handle(), &ctl);
+    let song = env
+        .as_deref()
+        .zip(engine.as_ref())
+        .map(|(env, e)| (env.cues.as_slice(), e.position().as_secs_f64()));
+    let out =
+        analyser
+            .lock()
+            .map_err(|e| e.to_string())?
+            .next(scope.as_deref(), song, Instant::now());
     Ok(Response::new(
         out.iter()
             .flat_map(|v| v.to_le_bytes())
@@ -102,7 +187,7 @@ pub async fn visualizer_frame(
 
 /// Drop the analysis of the webview `label`, if any.
 fn forget(ctl: &VisualizerCtl, label: &str) {
-    ctl.0
+    ctl.pages
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(label);
@@ -199,6 +284,8 @@ struct Analyser {
     fresh_at: f64,
     wave: [f32; WAVE],
     wave_peak: f32,
+    /// Where in the song the listener is, by this page's frames, held to the engine's position.
+    song_at: Option<f64>,
 }
 
 impl Analyser {
@@ -230,11 +317,18 @@ impl Analyser {
             fresh_at: f64::NEG_INFINITY,
             wave: [0.0; WAVE],
             wave_peak: 0.0,
+            song_at: None,
         }
     }
 
-    /// The frame for `now`, from `scope` if anything is playing.
-    fn next(&mut self, scope: Option<&audio::Scope>, now: Instant) -> [f32; FRAME_LEN] {
+    /// The frame for `now`, from `scope` if anything is playing, with `song`'s cues and the
+    /// engine's position in it when they're known.
+    fn next(
+        &mut self,
+        scope: Option<&audio::Scope>,
+        song: Option<(&[audio::beats::Cue], f64)>,
+        now: Instant,
+    ) -> [f32; FRAME_LEN] {
         let dt = self.last_frame.map_or(REF_FRAME_S, |t| {
             now.saturating_duration_since(t).as_secs_f32().min(MAX_DT_S)
         });
@@ -247,7 +341,34 @@ impl Analyser {
                 s.sample_rate()
             })
         });
-        self.frame(fresh, dt)
+        let mut out = self.frame(fresh, dt);
+        let playing = self.clock - self.fresh_at < HOLD_S;
+        let beat = match song {
+            Some((cues, position)) if playing && !cues.is_empty() => {
+                beat_block(cues, self.song_clock(position, f64::from(dt)))
+            }
+            _ => {
+                self.song_at = None;
+                no_beats()
+            }
+        };
+        out[FRAME_LEN - BEAT_LEN..].copy_from_slice(&beat);
+        out
+    }
+
+    /// Where the listener is in the song: this page's own clock, which moves smoothly with its
+    /// frames, eased onto the engine's `position` (which moves in 50 ms steps).
+    fn song_clock(&mut self, position: f64, dt: f64) -> f64 {
+        let target = position + POSITION_LAG_S;
+        let at = match self.song_at {
+            Some(at) if (at + dt - target).abs() < SONG_CLOCK_SNAP_S => {
+                let at = at + dt;
+                at + (target - at) * (1.0 - (-dt / SONG_CLOCK_EASE_S).exp())
+            }
+            _ => target,
+        };
+        self.song_at = Some(at);
+        at
     }
 
     /// One frame of output, `dt` seconds after the last. `fresh` is the sample rate when new
@@ -288,7 +409,8 @@ impl Analyser {
         out[BANDS] = self.level;
         out[BANDS + 1] = self.low;
         out[BANDS + 2] = self.pulse;
-        out[BANDS + 3..].copy_from_slice(&self.wave);
+        out[BANDS + 3..BANDS + 3 + WAVE].copy_from_slice(&self.wave);
+        out[FRAME_LEN - BEAT_LEN..].copy_from_slice(&no_beats());
         out
     }
 
@@ -371,6 +493,40 @@ impl Analyser {
         self.low_history.push_back((self.clock, now_db));
         before
     }
+}
+
+/// The beat block (see [`BEAT_LEN`]) for the moment `at` seconds into a song with `cues`.
+fn beat_block(cues: &[audio::beats::Cue], at: f64) -> [f32; BEAT_LEN] {
+    let mut out = no_beats();
+    let next = cues.partition_point(|c| c.at <= at);
+    out[0] = 1.0;
+    if let Some(i) = next.checked_sub(1) {
+        let last = &cues[i];
+        out[1] = (at - last.at) as f32;
+        out[2] = last.accent;
+        out[3] = f32::from(u8::from(last.lift));
+        let way = cues
+            .get(next)
+            .map_or(0.0, |n| ((at - last.at) / (n.at - last.at)).clamp(0.0, 1.0));
+        out[4] = (i as f64 + way) as f32;
+    }
+    for (k, c) in cues[next..].iter().take(CUES_AHEAD).enumerate() {
+        out[5 + 3 * k] = (c.at - at) as f32;
+        out[6 + 3 * k] = c.accent;
+        out[7 + 3 * k] = f32::from(u8::from(c.lift));
+    }
+    out
+}
+
+/// The beat block when the song's beats aren't known: nothing behind, nothing ahead.
+fn no_beats() -> [f32; BEAT_LEN] {
+    let mut out = [0.0; BEAT_LEN];
+    out[1] = FAR_S;
+    out[4] = -1.0;
+    for k in 0..CUES_AHEAD {
+        out[5 + 3 * k] = FAR_S;
+    }
+    out
 }
 
 fn hann(i: usize) -> f32 {
@@ -459,6 +615,71 @@ mod tests {
         assert_eq!(peak, band_of(1000.0, rate));
         assert!(bands[peak] > 0.95, "{bands:?}");
         assert!(bands[band_of(100.0, rate)] < 0.2, "{bands:?}");
+    }
+
+    fn cue(at: f64, accent: f32, lift: bool) -> audio::beats::Cue {
+        audio::beats::Cue { at, accent, lift }
+    }
+
+    #[test]
+    fn the_beat_block_looks_both_ways() {
+        let cues = [
+            cue(1.0, 0.5, false),
+            cue(1.5, 1.0, true),
+            cue(2.0, 0.2, false),
+        ];
+        let b = beat_block(&cues, 1.25);
+        assert_eq!(b[0], 1.0);
+        assert!((b[1] - 0.25).abs() < 1e-6, "since {}", b[1]);
+        assert_eq!((b[2], b[3]), (0.5, 0.0));
+        assert!((b[4] - 0.5).abs() < 1e-6, "count {}", b[4]);
+        assert!(
+            (b[5] - 0.25).abs() < 1e-6 && b[6] == 1.0 && b[7] == 1.0,
+            "{b:?}"
+        );
+        assert!(
+            (b[8] - 0.75).abs() < 1e-6 && b[9] == 0.2 && b[10] == 0.0,
+            "{b:?}"
+        );
+        // Past the song's cues, nothing waits.
+        assert_eq!(b[11], FAR_S);
+
+        let before = beat_block(&cues, 0.5);
+        assert_eq!((before[1], before[4]), (FAR_S, -1.0));
+        assert!((before[5] - 0.5).abs() < 1e-6);
+    }
+
+    /// The engine's position moves in 50 ms steps; the song clock moves with the frames and
+    /// stays within a few milliseconds of the truth.
+    #[test]
+    fn the_song_clock_is_smooth_and_true() {
+        let mut a = Analyser::new();
+        let dt = 1.0 / 144.0;
+        let mut worst_step = 0.0f64;
+        let mut worst_error = 0.0f64;
+        let mut last: Option<f64> = None;
+        for frame in 0..(144 * 10) {
+            let truth = 30.0 + frame as f64 * dt;
+            // Published at each 50 ms poll, held in between.
+            let published = 30.0 + ((truth - 30.0) / 0.05).floor() * 0.05;
+            let at = a.song_clock(published, dt);
+            if let Some(prev) = last {
+                worst_step = worst_step.max((at - prev - dt).abs());
+            }
+            if frame > 144 * 3 {
+                worst_error = worst_error.max((at - truth).abs());
+            }
+            last = Some(at);
+        }
+        assert!(
+            worst_step < 0.002,
+            "a frame stepped {worst_step:.4} s off its own length"
+        );
+        assert!(worst_error < 0.01, "{worst_error:.4} s from the truth");
+
+        // A seek jumps straight there.
+        let at = a.song_clock(100.0, dt);
+        assert!((at - 100.0 - POSITION_LAG_S).abs() < 1e-9);
     }
 
     #[test]

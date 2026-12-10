@@ -2,6 +2,8 @@
 // 22 Ocean Waves, 23 Spirograph, 24 Fireworks, 25 Hex Hive, 26 Prism Caustics,
 // 27 Radar Sweep, 28 3D Torus, 29 City Skyline, 30 Warp Speed, 31 Sacred Tiling.
 
+import { CUE_SLOTS } from "./visualizer-beat";
+
 export const WORLDS_3: readonly string[] = [
   // 22: Ocean Waves
   /* wgsl */ `
@@ -114,48 +116,56 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 }
 `,
 
-  // 24: Fireworks (vivid golden/neon starburst shells & luminous willow trails)
+  // 24: Fireworks (vivid golden/neon starburst shells & luminous willow trails). Each shell is a
+  // cue slot (visualizer-beat.ts): sent up so it bursts on a beat, bigger the harder the beat
+  // hits, biggest where the song lifts.
   /* wgsl */ `
+// How long a shell burns after bursting: LIFE_S in visualizer-beat.ts.
+const SHELL_LIFE = 1.9;
+
 fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
-  let t = u.clocks.x * wp.speed * 0.95;
   let bass = u.audio.x;
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
 
   var col = vec3f(0.0);
 
-  for (var s = 0; s < 6; s++) {
-    let fs = f32(s);
-    let slot_t = t * (0.52 + 0.08 * fs) + fs * 1.63;
-    let cycle = floor(slot_t);
-    let life = fract(slot_t);
+  for (var s = 0; s < ${CUE_SLOTS}; s++) {
+    let cue = u.cues[s];
+    if (cue.x < -cue.y || cue.x > SHELL_LIFE) {
+      continue;
+    }
+    let seed = cue.z;
+    let lift = select(0.0, 1.0, cue.w > 1.0);
+    let accent = cue.w - lift;
 
-    let hx = hash11(cycle * 7.31 + fs * 19.1) * 2.0 - 1.0;
-    let hy = hash11(cycle * 11.17 + fs * 29.7) * 0.9 - 0.12;
-    let center = vec2f(hx * 1.12, hy + 0.22);
+    let hx = hash11(seed * 7.31 + 0.19) * 2.0 - 1.0;
+    let hy = hash11(seed * 11.17 + 0.29) * 0.9 - 0.12;
+    let center = vec2f(hx * mix(1.12, 0.6, lift), hy + 0.22);
 
-    let b_shell = band_at(fract(fs * 0.17 + hash11(cycle) * 0.3));
-    let c_shell = pal(wp.palette, wp.hueOffset + hash11(cycle * 3.7 + fs) * 0.95);
+    let b_shell = band_at(fract(seed * 1.7));
+    let c_shell = pal(wp.palette, wp.hueOffset + hash11(seed * 3.7) * 0.95);
 
-    if (life < 0.16) {
-      let rise = life / 0.16;
+    if (cue.x < 0.0) {
+      let rise = 1.0 + cue.x / cue.y;
       let rocket_p = vec2f(center.x, mix(-1.05, center.y, 1.0 - (1.0 - rise) * (1.0 - rise)));
       let dr = length(p - rocket_p);
       let head = exp(-dr * 55.0) * 1.8;
       let tail = exp(-abs(p.x - rocket_p.x) * 105.0) * smoothstep(rocket_p.y + 0.01, rocket_p.y - 0.25, p.y) * smoothstep(rocket_p.y - 0.38, rocket_p.y - 0.04, p.y) * 0.85;
       col += (c_shell + vec3f(0.55)) * (head + tail);
     } else {
-      let age = (life - 0.16) / 0.84;
-      let expand = (1.0 - exp(-age * 3.8)) * (0.42 + 0.36 * b_shell * wp.intensity + 0.14 * bass);
+      let age = cue.x / SHELL_LIFE;
+      let size = 0.6 + 0.55 * accent + 0.45 * lift;
+      let expand = (1.0 - exp(-age * 3.8)) * (0.42 + 0.36 * b_shell * wp.intensity + 0.14 * bass) * size;
       let grav = vec2f(0.0, -0.25 * age * age);
       let dp = p - (center + grav);
       let r = length(dp);
       let ang = atan2(dp.y, dp.x);
 
-      let spokes = 20.0 + floor(hash11(cycle * 5.1 + fs) * 16.0);
+      let spokes = 20.0 + floor(hash11(seed * 5.1) * 16.0) + 14.0 * lift;
       let sp_id = floor((ang + PI) / TAU * spokes);
       let sp_f = abs(fract((ang + PI) / TAU * spokes) - 0.5);
-      let sp_h = hash21(vec2f(sp_id, cycle + fs * 13.0));
+      let sp_h = hash21(vec2f(sp_id, seed * 131.0));
       let sp_r = expand * (0.72 + 0.38 * sp_h);
 
       let fade = smoothstep(1.0, 0.2, age) * smoothstep(0.0, 0.04, age);
@@ -164,7 +174,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
       let trail_r = smoothstep(sp_r + 0.02, sp_r - 0.025, r) * smoothstep(sp_r * 0.16, sp_r, r);
       let trail = exp(-sp_f * (14.0 + r * 28.0)) * trail_r * 1.1;
       let strobe = 0.65 + 0.65 * sin(u.res_time.z * 28.0 + sp_h * 40.0) * treb;
-      let flash = exp(-length(p - center) * 12.0) * exp(-age * 7.5) * (1.5 + 1.0 * pulse);
+      let flash = exp(-length(p - center) * 12.0 / size) * exp(-age * 7.5) * (1.2 + 1.0 * accent + 1.5 * lift);
 
       col += ((c_shell * 1.25 + vec3f(0.45 * strobe)) * tip + c_shell * trail + (c_shell + vec3f(0.65)) * flash) * fade;
     }
@@ -279,7 +289,9 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   let r = length(p);
   let ang = atan2(p.y, p.x);
-  let sweep_ang = -t * 1.45;
+  // Free-running until the song's beats are known; then a quarter turn every two beats, so the
+  // arm crosses a cross-hair line on every other beat.
+  let sweep_ang = mix(-t * 1.45, PI * 0.5 - u.beat.y * PI * 0.25, u.beat.w);
   let delta = fmod1(sweep_ang - ang + TAU * 4.0, TAU);
 
   let c_hud = pal(wp.palette, wp.hueOffset + 0.15);
@@ -530,7 +542,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     let z_f = fract(log_r);
     let is_lit = step(0.45 - 0.22 * b_s, hash21(vec2f(sid, z_id + fl * 53.0)));
 
-    let streak_len = 0.25 + 0.55 * b_s + 0.25 * pulse;
+    let streak_len = 0.25 + 0.55 * b_s + 0.25 * pulse + 0.3 * windup(2.0);
     let in_z = smoothstep(1.0 - streak_len, 0.94, z_f) * smoothstep(1.0, 0.94, z_f);
     let head = exp(-abs(z_f - 0.94) * 32.0);
     let width = exp(-sf * (26.0 + fl * 8.0));
@@ -540,7 +552,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     col += (c_st * (in_z * 1.15 + head * 0.9) + vec3f(0.55 * head * (0.5 + treb))) * width * is_lit * center_clear * (0.55 + 0.85 * b_s + 0.5 * pulse);
   }
 
-  let shock_r = fract(u.clocks.w * 0.55) * 1.35;
+  // Once the song's beats are known, a ring leaves the centre on each beat.
+  let shock_r = mix(fract(u.clocks.w * 0.55), u.beat.x, u.beat.w) * 1.35;
   let shock = exp(-abs(r - shock_r) * 32.0) * (1.0 - shock_r / 1.35) * (0.35 + 0.95 * pulse + 0.4 * bass);
   col += (pal(wp.palette, wp.hueOffset + 0.12) + vec3f(0.3)) * shock;
 

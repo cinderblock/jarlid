@@ -39,6 +39,10 @@ pub struct Envelope {
     pub bpm: Option<f32>,
     /// Seconds of every beat, tracked through the song (empty without a tempo).
     pub beats: Vec<f32>,
+    /// The moments the visualizer lands things on: the beats with how hard each hits, or the
+    /// strongest hits of a song with no steady tempo. Not sent to the lyric editor.
+    #[serde(skip)]
+    pub cues: Vec<audio::beats::Cue>,
 }
 
 /// The loudness of the song playing now. Decoding a whole song takes a second or two, from
@@ -50,6 +54,16 @@ pub async fn track_envelope(app: AppHandle) -> Result<Arc<Envelope>, String> {
         .try_engine()
         .ok_or("Nothing is playing")?;
     let track = engine.now_playing().await.ok_or("Nothing is playing")?;
+    envelope_of(&app, &engine, &track).await
+}
+
+/// [`Envelope`] of `track`, worked out once and kept for the next to ask: the lyric editor and
+/// the visualizer both want the song playing now.
+pub async fn envelope_of(
+    app: &AppHandle,
+    engine: &engine::Engine,
+    track: &pandora::Track,
+) -> Result<Arc<Envelope>, String> {
     let ctl = app.state::<TimelineCtl>();
     if let Some((id, env)) = ctl.last.lock().unwrap().as_ref() {
         if *id == track.pandora_id {
@@ -128,6 +142,7 @@ fn analyse(title: String, artist: String, pcm: &[i16]) -> Envelope {
     let beats = tempo
         .map(|t| audio::beats::track(tracker.history(), tracker.envelope_rate(), t.bpm as f64))
         .unwrap_or_default();
+    let cues = audio::beats::cues(tracker.history(), tracker.envelope_rate(), &beats);
     Envelope {
         title,
         artist,
@@ -137,6 +152,7 @@ fn analyse(title: String, artist: String, pcm: &[i16]) -> Envelope {
         voice,
         bpm: tempo.map(|t| t.bpm),
         beats: beats.into_iter().map(|b| b as f32).collect(),
+        cues,
     }
 }
 
