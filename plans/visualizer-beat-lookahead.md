@@ -62,4 +62,5 @@ Page (`app/src`):
 - [x] Wind-up toward the beat: Starburst Equalizer, Laser Show, Radar Sweep, Warp Speed
 - [x] Headless render of the changed worlds: all compile and draw
 - [x] Tests (Rust 149 + 52, frontend 151), build, clippy clean on the new code; committed
+- [x] Pushed and released as v1.31.0 (`823ce1d`)
 - [ ] Look at it in the running app (headless renders can't show timing; unit tests cover it)
