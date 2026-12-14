@@ -41,4 +41,4 @@ warehouse WiiM plays don't show.
 - [x] Discovery rework; `cargo check`, `cargo clippy`, tests pass.
 - [ ] Verify on hardware: with the TV and WiiM both on, the WiiM is followed; power-cycle the
       WiiM and within ~30 s of it coming back Jarlid follows it again; lyrics show.
-- [ ] Release (needs "publish").
+- [x] Released as v1.31.1: Release workflow succeeded; installer, signature and `latest.json` attached.
