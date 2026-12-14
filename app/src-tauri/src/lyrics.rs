@@ -247,7 +247,8 @@ fn undouble(s: &str) -> String {
     let n = t.len();
     for k in (2..=4).rev() {
         if n >= k && n % k == 0 {
-            let part = &t[..n / k];
+            // `get`, not `[..]`: the split is by bytes and can land inside a character ("à").
+            let Some(part) = t.get(..n / k) else { continue };
             if !part.is_empty() && t.as_bytes().chunks(n / k).all(|c| c == part.as_bytes()) {
                 return undouble(part);
             }
@@ -1351,5 +1352,20 @@ mod tests {
             track_key("Klaas", "Better Off Alone", Some("Better Off Alone")),
             track_key("KLAAS", "better off alone", Some("BETTER OFF ALONE"))
         );
+    }
+
+    #[test]
+    fn undouble_collapses_marquee_clones() {
+        assert_eq!(undouble("AbcAbcAbc"), "Abc");
+        assert_eq!(undouble("ÀbcÀbc"), "Àbc");
+        assert_eq!(undouble("Song"), "Song");
+    }
+
+    #[test]
+    fn undouble_survives_a_split_inside_a_character() {
+        // 20 bytes: halving lands inside the two-byte "à" (bytes 9..11).
+        let s = "Laissez-là ce soir!";
+        assert_eq!(s.len() % 2, 0);
+        assert_eq!(undouble(s), s);
     }
 }
