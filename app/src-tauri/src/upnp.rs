@@ -57,6 +57,28 @@ impl Target {
             Target::Upnp { name, .. } => name,
         }
     }
+
+    /// Where the device is reached: the same device found again has the same key.
+    fn key(&self) -> &str {
+        match self {
+            Target::LinkPlay { base, .. } => base,
+            Target::Upnp { ctrl_url, .. } => ctrl_url,
+        }
+    }
+
+    /// How strongly this device should be the one followed, given what it reports now.
+    /// Playing a track outranks everything, so whichever device is actually in use wins; the
+    /// device already followed counts as playing while it still holds a track, so pausing it
+    /// doesn't hand the screen to another one. Between idle devices the speaker wins over, say,
+    /// a TV that also answers as a DLNA renderer.
+    fn rank(&self, st: &RemoteState, followed: bool) -> u8 {
+        let has_track = !st.title.is_empty();
+        let in_use = has_track && (st.playing || followed);
+        let linkplay = matches!(self, Target::LinkPlay { .. });
+        let lower = self.name().to_lowercase();
+        let speakerish = lower.contains("wiim") || lower.contains("speaker");
+        (in_use as u8) * 4 + (linkplay as u8) * 2 + speakerish as u8
+    }
 }
 
 #[derive(Clone)]
@@ -628,50 +650,112 @@ pub async fn command(client: &reqwest::Client, ctl: &RemoteCtl, cmd: &str) -> Re
     }
 }
 
-/// Background task: discover a renderer, poll it every second, emit
-/// `remote://state` whenever anything changes.
+/// One poll of a device's now-playing state, whichever API it speaks.
+async fn poll_target(client: &reqwest::Client, t: &Target) -> Option<RemoteState> {
+    match t {
+        Target::LinkPlay {
+            base,
+            name,
+            pq_ctrl,
+        } => poll_linkplay(client, base, name, pq_ctrl.is_some()).await,
+        Target::Upnp { ctrl_url, name } => poll_upnp(client, ctrl_url, name).await,
+    }
+}
+
+/// How often every renderer on the network is looked at again. More than one answers (a
+/// speaker and a TV, say), and the one in use can change, or drop off for a moment and come
+/// back, while another is followed.
+const RESCAN: Duration = Duration::from_secs(30);
+
+/// Find every renderer that answers, ask each what it is playing, and follow the best by
+/// [`Target::rank`]. Ties keep the device already followed, then the first by key, so two
+/// equal devices don't trade places from one scan to the next.
+async fn choose_target(client: &reqwest::Client, ctl: &RemoteCtl) {
+    let locations = tauri::async_runtime::spawn_blocking(ssdp_search)
+        .await
+        .unwrap_or_default();
+    let current = ctl.target.lock().await.clone();
+
+    // The followed device stays a candidate even if its SSDP reply was lost this time.
+    let mut candidates: Vec<Target> = current.iter().cloned().collect();
+    for loc in &locations {
+        if let Some(t) = probe_device(client, loc).await {
+            if !candidates.iter().any(|c| c.key() == t.key()) {
+                candidates.push(t);
+            }
+        }
+    }
+    candidates.sort_by(|a, b| a.key().cmp(b.key()));
+
+    let current_key = current.as_ref().map(|t| t.key().to_string());
+    let mut best: Option<(u8, bool, Target)> = None;
+    for t in candidates {
+        let followed = current_key.as_deref() == Some(t.key());
+        let Some(st) = poll_target(client, &t).await else {
+            continue;
+        };
+        let rank = t.rank(&st, followed);
+        let better = match &best {
+            None => true,
+            Some((r, best_followed, _)) => rank > *r || (rank == *r && followed && !best_followed),
+        };
+        if better {
+            best = Some((rank, followed, t));
+        }
+    }
+
+    let Some((_, followed, t)) = best else { return };
+    if followed {
+        return;
+    }
+    match &current {
+        Some(c) => eprintln!("[remote] following {} instead of {}", t.name(), c.name()),
+        None => eprintln!("[remote] following {}", t.name()),
+    }
+    *ctl.target.lock().await = Some(t);
+}
+
+/// Background tasks: one keeps choosing which renderer to follow (see [`choose_target`]), the
+/// other polls that one every second and emits `remote://state` whenever anything changes.
+/// They are apart so the 3 s SSDP search never stalls the poll.
 pub fn start(app: tauri::AppHandle, ctl: RemoteCtl) {
+    // The poll loop wakes the chooser at once when the followed device stops answering.
+    let lost = Arc::new(tokio::sync::Notify::new());
+
+    {
+        let ctl = ctl.clone();
+        let lost = lost.clone();
+        tauri::async_runtime::spawn(async move {
+            let client = device_client();
+            loop {
+                choose_target(&client, &ctl).await;
+                let _ = tokio::time::timeout(RESCAN, lost.notified()).await;
+            }
+        });
+    }
+
     tauri::async_runtime::spawn(async move {
         let client = device_client();
         let mut last = RemoteState::default();
         let mut failures = 0u32;
+        let mut followed_key = String::new();
         // The station is one more SOAP call; it only changes when the track does, so it is
         // asked for on a title change and every ten seconds as a backstop, not every poll.
         let mut station: Option<(String, String)> = None;
         let mut station_for_title = String::new();
         let mut station_at = std::time::Instant::now() - Duration::from_secs(60);
         loop {
-            let have_target = ctl.target.lock().await.is_some();
-            if !have_target {
-                let locations =
-                    tauri::async_runtime::spawn_blocking(ssdp_search).await.unwrap_or_default();
-                let mut best: Option<Target> = None;
-                for loc in &locations {
-                    if let Some(t) = probe_device(&client, loc).await {
-                        let prefer = matches!(t, Target::LinkPlay { .. })
-                            || t.name().to_lowercase().contains("wiim")
-                            || t.name().to_lowercase().contains("speaker");
-                        if best.is_none() || prefer {
-                            best = Some(t);
-                        }
-                    }
-                }
-                if let Some(t) = best {
-                    *ctl.target.lock().await = Some(t);
-                } else {
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                    continue;
-                }
-            }
-
             let target = ctl.target.lock().await.clone();
             if let Some(t) = target {
-                let polled = match &t {
-                    Target::LinkPlay { base, name, pq_ctrl } => {
-                        poll_linkplay(&client, base, name, pq_ctrl.is_some()).await
-                    }
-                    Target::Upnp { ctrl_url, name } => poll_upnp(&client, ctrl_url, name).await,
-                };
+                if t.key() != followed_key {
+                    // Another device: nothing known about the last one carries over.
+                    followed_key = t.key().to_string();
+                    failures = 0;
+                    station = None;
+                    station_for_title.clear();
+                    station_at = std::time::Instant::now() - Duration::from_secs(60);
+                }
+                let polled = poll_target(&client, &t).await;
                 let polled = match (polled, &t) {
                     (Some(mut st), Target::LinkPlay { pq_ctrl: Some(pq), .. }) => {
                         let stale = st.title != station_for_title
@@ -714,11 +798,19 @@ pub fn start(app: tauri::AppHandle, ctl: RemoteCtl) {
                         failures += 1;
                         if failures >= 5 {
                             eprintln!("[remote] {} unreachable — rediscovering", t.name());
-                            *ctl.target.lock().await = None;
+                            {
+                                // Unless the chooser has already moved on to another device.
+                                let mut cur = ctl.target.lock().await;
+                                if cur.as_ref().is_some_and(|c| c.key() == t.key()) {
+                                    *cur = None;
+                                }
+                            }
+                            followed_key.clear();
                             failures = 0;
                             let _ = app.emit("remote://state", &RemoteState::default());
                             last = RemoteState::default();
                             crate::focus::remote_state(&app, false, false);
+                            lost.notify_one();
                         }
                     }
                 }

@@ -157,7 +157,9 @@ anywhere in it.
   API, so metadata works for the WiiM's own sources too,
   and every row on the Stations page gets a cast button that starts that station directly on
   the device over its PlayQueue service (any station, not only saved presets), plus
-  play/pause/skip control.
+  play/pause/skip control. When more than one renderer answers (a WiiM and a TV, say), Jarlid
+  follows the one playing a track, and between idle ones the WiiM; it looks again every 30 s,
+  so a speaker that drops off the network for a moment is picked up again when it returns.
 - **Native audio**: 128 kbit/s MP3 (double Pandora's 64 kbit/s default), decoded and resampled to
   the output device's rate, streamed with a lock-free ring buffer. Playback position is measured
   from frames actually delivered to the device, which is what keeps synced lyrics honest — decoding
@@ -366,8 +368,9 @@ Three more Rust-side services complete the picture: a native Windows SMTC sessio
 fed by the same engine events; the taskbar thumbnail toolbar (`app/src-tauri/src/thumbbar.rs`) —
 a separate shell API that SMTC knows nothing about, so it registers its own buttons and
 subclasses the window to receive their clicks; and a network-player watcher
-(`app/src-tauri/src/upnp.rs`) that discovers a renderer via SSDP and reads it directly —
-LinkPlay/WiiM native HTTP API first, generic DLNA AVTransport as fallback.
+(`app/src-tauri/src/upnp.rs`) that discovers renderers via SSDP, follows the best one
+(`Target::rank`), and reads it directly — LinkPlay/WiiM native HTTP API first, generic DLNA
+AVTransport as fallback.
 
 Both media surfaces route through one shared action dispatcher, so a press behaves identically
 whether it came from a media key or the taskbar. The toolbar's glyphs are extracted from
