@@ -16,6 +16,7 @@ pub mod json;
 pub mod models;
 pub mod mp4;
 pub mod rest;
+pub mod shows;
 pub mod tuner;
 
 pub use client::Client;

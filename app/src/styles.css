@@ -954,6 +954,143 @@ body.remote #tech {
   display: none;
 }
 
+/* The artist's upcoming shows: a line in the 26px between the byline and the progress bar.
+   Out of the flow, so that it comes and goes from song to song without the stage growing and
+   the art shrinking to pay for it. */
+.meta {
+  position: relative;
+}
+#shows {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 6;
+}
+#shows-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  margin-top: 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+#shows-btn:hover,
+#shows-btn[aria-expanded="true"] {
+  background: rgba(var(--wash), 0.1);
+  color: var(--fg);
+}
+#shows-btn svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+#shows-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Opens upward, over the art: below it are the controls being used. In a window too short for
+   that it opens down, and scrolls if it must (shows.ts decides, and sets the height). */
+#shows-panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, calc(100vw - 28px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 14px;
+  border: 1px solid rgba(var(--wash), 0.1);
+  border-radius: 12px;
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 16px 50px var(--sh);
+  text-align: left;
+}
+#shows-panel.down {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+#shows-heading {
+  margin: 0 10px 6px;
+  font-size: 0.95rem;
+}
+.show-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.show-row:hover:enabled {
+  background: rgba(var(--wash), 0.1);
+}
+.show-row:disabled {
+  cursor: default;
+}
+.show-when,
+.show-where,
+.show-end {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.show-when {
+  flex: 0 0 auto;
+  min-width: 88px;
+}
+.show-where {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.show-end {
+  flex: 0 0 auto;
+  align-items: flex-end;
+}
+.show-date,
+.show-city,
+.show-away {
+  font-size: 0.86rem;
+}
+.show-time,
+.show-venue,
+.show-via {
+  color: var(--faint);
+  font-size: 0.74rem;
+}
+#shows-note {
+  margin: 8px 10px 10px;
+  color: var(--faint);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+.shows-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 10px;
+}
+
 /* ---- progress ---- */
 .progress {
   display: flex;
@@ -1665,19 +1802,19 @@ body.remote #remote-vol-wrap {
      push the lyrics down: it overlaps them, and the history strip was drawn
      across "LYRICS" and the first lines at 800×620 with every optional row
      showing. 95.5vh less the top strip is the window less this layout's padding
-     and its 1.5vh gap; the stack under the art is the reserve less 32px, the
-     10 + 10 + 12 its tighter margins save. */
+     and its 1.5vh gap; the stack under the art is the reserve less 22px, the
+     10 + 12 its tighter margins save. */
   .art-wrap {
     width: min(
       34vh,
       calc(0.7 * var(--stage-w)),
-      calc(95.5vh - var(--stack-top) + 32px - var(--stage-reserve))
+      calc(95.5vh - var(--stack-top) + 22px - var(--stage-reserve))
     );
   }
   .meta {
     margin-top: 16px;
   }
-  .progress,
+  /* The progress row keeps its full 26px: the upcoming-shows line sits in that gap. */
   .controls {
     margin-top: 16px;
   }
@@ -1766,6 +1903,14 @@ body.remote #remote-vol-wrap {
     min-width: 0;
     margin-top: 0;
     text-align: left;
+  }
+  /* Beside the art the meta has room below it, and its text starts at the left edge. */
+  #shows-btn {
+    margin: 6px 0 0 -8px;
+  }
+  #shows-panel {
+    left: 0;
+    transform: none;
   }
   .progress,
   .controls,

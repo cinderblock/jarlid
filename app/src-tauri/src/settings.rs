@@ -221,6 +221,27 @@ pub struct Settings {
     /// The music visualizer: in the lyrics pane, behind the window, or in its own window.
     /// See `visualizer`.
     pub visualizer: Visualizer,
+    /// The playing artist's upcoming shows. See `shows`.
+    pub shows: Shows,
+}
+
+/// The line about the playing artist's upcoming shows. See `shows`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shows {
+    pub enabled: bool,
+    /// Ask Windows where this computer is, and say how far off each show is. Off unless asked
+    /// for: where someone is isn't ours to look up unasked.
+    pub distance: bool,
+}
+
+impl Default for Shows {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            distance: false,
+        }
+    }
 }
 
 /// The music visualizer. Drawn by the page; analysed in `visualizer`.
@@ -546,6 +567,14 @@ mod tests {
         assert_eq!(s.audio_cache, AudioCache::default());
     }
 
+    /// Nobody who updated has agreed to being located.
+    #[test]
+    fn older_settings_files_do_not_turn_on_location() {
+        let s: Settings = serde_json::from_str(r#"{"volume": 80}"#).unwrap();
+        assert!(s.shows.enabled);
+        assert!(!s.shows.distance);
+    }
+
     #[test]
     fn the_cache_size_is_never_zero() {
         let tiny = AudioCache {
@@ -635,7 +664,7 @@ mod tests {
         let json = serde_json::to_string(&Settings::default()).unwrap();
         assert_eq!(
             json,
-            r#"{"updatePolicy":"afterSong","checkSchedule":{"kind":"every","minutes":30},"theme":"system","recentsOrder":"newestRight","volume":100,"blend":{"mode":"off","seconds":5.0,"maxPullPercent":6.0,"restoreTempo":true},"outputDevice":null,"audioCache":{"enabled":false,"maxMb":1024},"debugLog":false,"autoSync":{"enabled":false,"gpu":true,"drafts":true,"aligner":false},"visualizer":{"noLyrics":true,"background":false,"window":false,"subtitles":"lines"}}"#
+            r#"{"updatePolicy":"afterSong","checkSchedule":{"kind":"every","minutes":30},"theme":"system","recentsOrder":"newestRight","volume":100,"blend":{"mode":"off","seconds":5.0,"maxPullPercent":6.0,"restoreTempo":true},"outputDevice":null,"audioCache":{"enabled":false,"maxMb":1024},"debugLog":false,"autoSync":{"enabled":false,"gpu":true,"drafts":true,"aligner":false},"visualizer":{"noLyrics":true,"background":false,"window":false,"subtitles":"lines"},"shows":{"enabled":true,"distance":false}}"#
         );
 
         let daily = Settings {
@@ -670,6 +699,7 @@ mod tests {
                 window: true,
                 subtitles: Subtitles::Words,
             },
+            shows: Shows::default(),
         };
         let text = serde_json::to_string(&daily).unwrap();
         assert!(text.contains(r#""updatePolicy":"notifyOnly""#), "{text}");

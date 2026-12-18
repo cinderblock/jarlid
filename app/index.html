@@ -269,6 +269,31 @@
           </section>
 
           <section class="set-section">
+            <h3>Upcoming shows</h3>
+            <div class="set-item">
+              <b class="set-item-title">Show the artist's next shows</b>
+              <div class="set-item-text">
+                <p>A line under the artist when they have live dates coming up. Click it for the
+                  dates and tickets. Pandora supplies the list, three shows at most.</p>
+              </div>
+              <div class="set-item-ctl">
+                <input id="set-shows" type="checkbox" aria-label="Show the artist's next shows" />
+              </div>
+            </div>
+
+            <div class="set-item" id="set-shows-distance-item">
+              <b class="set-item-title">Distance from me</b>
+              <div class="set-item-text">
+                <p>Says how far away each show is, and puts the nearest of them on the line. Asks
+                  Windows where this computer is. Your location stays on this computer.</p>
+              </div>
+              <div class="set-item-ctl">
+                <input id="set-shows-distance" type="checkbox" aria-label="Distance from me" />
+              </div>
+            </div>
+          </section>
+
+          <section class="set-section">
             <h3>Volume</h3>
             <!-- The fader is the one control that wants width rather than a right-hand
                  column: it is judged by small movements, and a short track makes 3% and 6%
@@ -698,6 +723,22 @@
               ><span class="byline-dot" aria-hidden="true">·</span
               ><span id="album"></span
             ></span>
+          </div>
+          <!-- The artist's upcoming shows (shows.ts), in the gap above the progress bar. -->
+          <div id="shows" hidden>
+            <button id="shows-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shows-panel">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.5s7-6.2 7-11.8a7 7 0 0 0-14 0c0 5.6 7 11.8 7 11.8z"/><circle cx="12" cy="9.7" r="2.4"/></svg>
+              <span id="shows-line"></span>
+            </button>
+            <div id="shows-panel" role="dialog" aria-labelledby="shows-heading" hidden>
+              <h3 id="shows-heading"></h3>
+              <div id="shows-list"></div>
+              <p id="shows-note" aria-live="polite"></p>
+              <div class="shows-actions">
+                <button id="shows-locate" class="btn"></button>
+                <button id="shows-all" class="btn">All dates on Songkick ↗</button>
+              </div>
+            </div>
           </div>
         </div>
 

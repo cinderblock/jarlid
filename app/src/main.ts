@@ -21,6 +21,7 @@ import { COVER, FLOW_PERSPECTIVE, FLOW_STACK, flowPose, pointerFocus, poseTransf
 import * as visualizer from "./visualizer";
 import * as stationStats from "./station-stats";
 import * as findSong from "./find-song";
+import * as upcomingShows from "./shows";
 import {
   HISTORY_LENGTH,
   STRIP_CHUNK,
@@ -685,6 +686,7 @@ async function onNowPlaying(np: NowPlaying) {
   if (wasSignedOut) renderVersion();
 
   findSong.setNowPlaying(np.title || "", np.artist || "");
+  upcomingShows.setPlaying({ track: np.id, artist: np.artist || "" });
   titleInner.textContent = np.title || "—";
   artistEl.textContent = np.artist || "";
   albumEl.textContent = np.album || "";
@@ -2925,6 +2927,7 @@ function renderRemote(r: RemoteState) {
   if (key === currentKey) return;
   titleInner.textContent = r.title || "—";
   artistEl.textContent = r.artist || "";
+  upcomingShows.setPlaying({ artist: r.artist || "" });
   albumEl.textContent = r.album || "";
   requestAnimationFrame(measureTitle);
   requestAnimationFrame(measureByline);

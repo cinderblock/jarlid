@@ -129,6 +129,12 @@ anywhere in it.
   window).
 
   Not in speaker mode, where the audio never passes through Jarlid.
+- **Upcoming shows**: when the artist playing has live dates coming up, a line under their name
+  gives the next one. Click it for the dates, venues, and ticket links. It can also say how far
+  away each show is, and lead with the nearest; that is off until you ask for it, because it asks
+  Windows where you are. Your location stays on your computer. The list is Pandora's own, from
+  Ticketmaster and Songkick, and stops at an artist's next three shows, so the panel links to
+  every date on Songkick too.
 - **Native Windows media integration**: hardware media keys and the volume-flyout / lock-screen
   media panel (title, artist, album art, live state) via a real SMTC session, fed from the player
   itself rather than inferred from a page. Plus a **taskbar thumbnail toolbar** (thumbs down ·

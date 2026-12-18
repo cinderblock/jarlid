@@ -10,6 +10,7 @@ mod lyrics;
 mod lyricsfile;
 mod native;
 mod settings;
+mod shows;
 #[cfg(windows)]
 mod thumbbar;
 mod timeline;
@@ -576,6 +577,7 @@ pub fn run() {
         .manage(autosync::AutoSyncCtl::default())
         .manage(timeline::TimelineCtl::default())
         .manage(visualizer::VisualizerCtl::default())
+        .manage(shows::ShowsCtl::default())
         // Remember main-window position/size across launches.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
@@ -599,6 +601,9 @@ pub fn run() {
             native::native_account,
             settings::get_settings,
             settings::set_settings,
+            shows::upcoming_shows,
+            shows::shows_place,
+            shows::shows_use_location,
             visualizer::visualizer_frame,
             updates::update_action,
             updates::update_status,

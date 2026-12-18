@@ -7,6 +7,7 @@ import { createSelect, type Option } from "./select";
 import { setTheme, themePref, type ThemePref } from "./theme";
 import { recentsOrder, setRecentsOrder, type RecentsOrder } from "./recents";
 import { setVisualizerPrefs } from "./visualizer";
+import type { ShowsPrefs } from "./shows";
 import { FLAGS_CHANGED, TAGS, describe, type Flag, type TrackFlags } from "./flags";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -43,6 +44,9 @@ const visualizerNoLyrics = $<HTMLInputElement>("set-visualizer");
 const visualizerBackground = $<HTMLInputElement>("set-visualizer-bg");
 const visualizerWindow = $<HTMLInputElement>("set-visualizer-window");
 const visualizerSubtitlesItem = $("set-visualizer-subtitles-item");
+const showsEnabled = $<HTMLInputElement>("set-shows");
+const showsDistanceItem = $("set-shows-distance-item");
+const showsDistance = $<HTMLInputElement>("set-shows-distance");
 const debugLogPath = $("set-debug-log-path");
 const debugLogShow = $<HTMLButtonElement>("set-debug-log-show");
 const autosyncSection = $("set-autosync-section");
@@ -129,6 +133,8 @@ interface Settings {
   autoSync: AutoSync;
   /** The visualizer; see `settings::Visualizer`. */
   visualizer: Visualizer;
+  /** The playing artist's upcoming shows; see `settings::Shows`. */
+  shows: ShowsPrefs;
 }
 
 /** The value used for "follow the Windows default", which is `null` on the wire. */
@@ -316,6 +322,8 @@ function setEnabled(on: boolean) {
   visualizerNoLyrics.disabled = !on;
   visualizerBackground.disabled = !on;
   visualizerWindow.disabled = !on;
+  showsEnabled.disabled = !on;
+  showsDistance.disabled = !on;
   subtitleRadios().forEach((r) => (r.disabled = !on));
   autosyncEnabled.disabled = !on;
   autosyncGpu.disabled = !on;
@@ -470,6 +478,9 @@ function render(s: Settings) {
   visualizerWindow.checked = s.visualizer.window;
   subtitleRadios().forEach((r) => (r.checked = r.value === s.visualizer.subtitles));
   visualizerSubtitlesItem.hidden = !s.visualizer.window;
+  showsEnabled.checked = s.shows.enabled;
+  showsDistance.checked = s.shows.distance;
+  showsDistanceItem.hidden = !s.shows.enabled;
   const autoSync = s.autoSync ?? NO_AUTOSYNC;
   autosyncEnabled.checked = autoSync.enabled;
   autosyncGpu.checked = autoSync.gpu;
@@ -570,6 +581,7 @@ async function persist() {
       window: visualizerWindow.checked,
       subtitles: readSubtitles(),
     },
+    shows: { enabled: showsEnabled.checked, distance: showsDistance.checked },
     autoSync: {
       enabled: autosyncEnabled.checked,
       gpu: autosyncGpu.checked,
@@ -667,6 +679,13 @@ cacheEnabled.addEventListener("change", () => {
 });
 
 debugLog.addEventListener("change", () => void persist());
+
+// The distance item goes with the switch, so the layout moves on the click.
+showsEnabled.addEventListener("change", () => {
+  showsDistanceItem.hidden = !showsEnabled.checked;
+  void persist();
+});
+showsDistance.addEventListener("change", () => void persist());
 
 // Applied at once, like the theme: the window behind this page shows the change.
 for (const input of [visualizerNoLyrics, visualizerBackground]) {
