@@ -382,6 +382,11 @@ Both media surfaces route through one shared action dispatcher, so a press behav
 whether it came from a media key or the taskbar. The toolbar's glyphs are extracted from
 `app/index.html` by `build.rs`, keeping them in lockstep with the in-app transport icons.
 
+WebView2 runs in processes of its own, and they can crash. Because Rust handles playback, the
+music keeps going. Instead of leaving a dead white window, `app/src-tauri/src/webview_recovery.rs`
+reloads a page when its renderer process dies, and recreates every open window at its old position
+and size when WebView2's browser process crashes.
+
 ## Develop
 
 ```sh

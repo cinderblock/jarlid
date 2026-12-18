@@ -652,6 +652,15 @@ fn arm_resume_paused(app: &tauri::AppHandle, version: &str) {
     }
 }
 
+/// The app is about to restart itself as the version it already is (see `webview_recovery`):
+/// come back paused if nothing is playing here, so the restart doesn't start music.
+#[cfg(windows)]
+pub fn keep_quiet_over_restart(app: &tauri::AppHandle) {
+    if crate::remote_active() || paused_now(app) == Some(true) {
+        arm_resume_paused(app, &app.package_info().version.to_string());
+    }
+}
+
 fn disarm_resume_paused(app: &tauri::AppHandle) {
     if let Some(path) = resume_paused_path(app) {
         let _ = std::fs::remove_file(path);

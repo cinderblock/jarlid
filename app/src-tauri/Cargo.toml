@@ -57,6 +57,9 @@ rustfft = "6"
 opt-level = 3
 
 [target."cfg(windows)".dependencies]
+# WebView2's own API, for its process-failed event (see src/webview_recovery.rs). The version
+# wry uses, so the types are the same ones.
+webview2-com = "0.38"
 resvg = { version = "0.45", default-features = false }
 windows = { version = "0.61", features = ["Devices_Geolocation", "Foundation", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Pipes", "Win32_Security"] }
 

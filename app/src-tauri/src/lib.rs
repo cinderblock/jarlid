@@ -17,6 +17,8 @@ mod timeline;
 mod updates;
 mod upnp;
 mod visualizer;
+#[cfg(windows)]
+mod webview_recovery;
 mod word_timing;
 
 use tauri::{Emitter, Listener, Manager};
@@ -138,14 +140,6 @@ fn setup_media_controls(app: &tauri::App) -> Result<(), Box<dyn std::error::Erro
     let main = app
         .get_webview_window("main")
         .ok_or("main window not found")?;
-    let hwnd = main.hwnd()?.0 as *mut std::ffi::c_void;
-
-    let mut controls = MediaControls::new(PlatformConfig {
-        dbus_name: "jarlid",
-        display_name: "Jarlid",
-        hwnd: Some(hwnd),
-    })
-    .map_err(|e| format!("SMTC init: {e:?}"))?;
 
     // Shared state: the controls live in a cell so the button callback can
     // report the expected playback state to Windows IMMEDIATELY — waiting for
@@ -251,43 +245,64 @@ fn setup_media_controls(app: &tauri::App) -> Result<(), Box<dyn std::error::Erro
         }
     });
 
-    let smtc_dispatch = dispatch.clone();
-    controls
-        .attach(move |event: MediaControlEvent| {
-            smtc_dispatch(match event {
-                MediaControlEvent::Play => Action::Play,
-                MediaControlEvent::Pause => Action::Pause,
-                MediaControlEvent::Toggle => Action::Toggle,
-                MediaControlEvent::Next => Action::Next,
-                MediaControlEvent::Previous => Action::Prev,
-                MediaControlEvent::Stop => Action::Pause,
-                _ => return,
-            })
-        })
-        .map_err(|e| format!("SMTC attach: {e:?}"))?;
-    *cell.lock().unwrap() = Some(controls);
-
-    // Taskbar thumbnail toolbar — the transport row under the taskbar hover
-    // preview. A separate shell API from SMTC (see thumbbar.rs); losing it
-    // should never take the rest of the media integration down with it.
-    {
-        let bar_dispatch = dispatch.clone();
-        match thumbbar::install(main.hwnd()?.0 as isize, move |button| {
-            bar_dispatch(match button {
-                thumbbar::Button::ThumbDown => Action::ThumbDown,
-                thumbbar::Button::Replay => Action::Prev,
-                thumbbar::Button::PlayPause => Action::Toggle,
-                thumbbar::Button::Skip => Action::Next,
-                thumbbar::Button::ThumbUp => Action::ThumbUp,
-            })
-        }) {
-            Ok(installed) => {
-                *bar.lock().unwrap() = Some(installed);
-                push_bar();
+    // What has to be attached to the main window itself, and so again whenever
+    // `webview_recovery` replaces that window. Runs on the main thread: the taskbar
+    // buttons subclass the window.
+    let attach = {
+        let cell = cell.clone();
+        let bar = bar.clone();
+        let push_bar = push_bar.clone();
+        move |window: &tauri::WebviewWindow| -> Result<(), Box<dyn std::error::Error>> {
+            let hwnd = window.hwnd()?.0;
+            let old = cell.lock().unwrap().take();
+            if let Some(mut old) = old {
+                let _ = old.detach(); // its window is gone, and maybe the session with it
             }
-            Err(e) => eprintln!("[thumbbar] setup failed: {e}"),
+            let mut controls = MediaControls::new(PlatformConfig {
+                dbus_name: "jarlid",
+                display_name: "Jarlid",
+                hwnd: Some(hwnd),
+            })
+            .map_err(|e| format!("SMTC init: {e:?}"))?;
+            let smtc_dispatch = dispatch.clone();
+            controls
+                .attach(move |event: MediaControlEvent| {
+                    smtc_dispatch(match event {
+                        MediaControlEvent::Play => Action::Play,
+                        MediaControlEvent::Pause => Action::Pause,
+                        MediaControlEvent::Toggle => Action::Toggle,
+                        MediaControlEvent::Next => Action::Next,
+                        MediaControlEvent::Previous => Action::Prev,
+                        MediaControlEvent::Stop => Action::Pause,
+                        _ => return,
+                    })
+                })
+                .map_err(|e| format!("SMTC attach: {e:?}"))?;
+            *cell.lock().unwrap() = Some(controls);
+
+            // Taskbar thumbnail toolbar — the transport row under the taskbar hover
+            // preview. A separate shell API from SMTC (see thumbbar.rs); losing it
+            // should never take the rest of the media integration down with it.
+            let bar_dispatch = dispatch.clone();
+            match thumbbar::install(hwnd as isize, move |button| {
+                bar_dispatch(match button {
+                    thumbbar::Button::ThumbDown => Action::ThumbDown,
+                    thumbbar::Button::Replay => Action::Prev,
+                    thumbbar::Button::PlayPause => Action::Toggle,
+                    thumbbar::Button::Skip => Action::Next,
+                    thumbbar::Button::ThumbUp => Action::ThumbUp,
+                })
+            }) {
+                Ok(installed) => {
+                    *bar.lock().unwrap() = Some(installed);
+                    push_bar();
+                }
+                Err(e) => eprintln!("[thumbbar] setup failed: {e}"),
+            }
+            Ok(())
         }
-    }
+    };
+    attach(&main)?;
 
     // Thumb state from the bridge → taskbar glyphs.
     {
@@ -481,10 +496,10 @@ fn setup_media_controls(app: &tauri::App) -> Result<(), Box<dyn std::error::Erro
         });
     }
 
-    // Focus moved: the new owner's metadata and state go to SMTC at once, and the taskbar
-    // buttons follow (the Pandora-only ones are inert while the renderer has focus). Reads
-    // the focus itself rather than the payload, so a late event cannot apply a stale one.
-    app.listen_any("remote://focus", move |_| {
+    // The current owner's metadata and state go to SMTC at once, and the taskbar buttons
+    // follow (the Pandora-only ones are inert while the renderer has focus). Reads the focus
+    // itself rather than an event's payload, so a late event cannot apply a stale one.
+    let show_owner: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         use std::sync::atomic::Ordering;
         if focus::is_remote() {
             let last = remote_last.lock().unwrap().clone();
@@ -511,8 +526,113 @@ fn setup_media_controls(app: &tauri::App) -> Result<(), Box<dyn std::error::Erro
         }
         push_bar();
     });
+    // Focus moved.
+    {
+        let show_owner = show_owner.clone();
+        app.listen_any("remote://focus", move |_| show_owner());
+    }
+    // A new main window starts with a blank media session.
+    app.manage(MediaReattach(Box::new(move |window| {
+        attach(window).map_err(|e| e.to_string())?;
+        show_owner();
+        Ok(())
+    })));
 
     Ok(())
+}
+
+/// Attach the media session and taskbar buttons to a new main window, as they were on the old.
+#[cfg(windows)]
+struct MediaReattach(Box<AttachFn>);
+
+#[cfg(windows)]
+type AttachFn = dyn Fn(&tauri::WebviewWindow) -> Result<(), String> + Send + Sync;
+
+/// Open the main window again, for `webview_recovery`. Not for the first one, which Tauri
+/// builds from its config before `setup` runs.
+#[cfg(windows)]
+pub(crate) fn open_main(
+    app: &tauri::AppHandle,
+    focused: bool,
+) -> Result<tauri::WebviewWindow, String> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .ok_or("no main window in the config")?;
+    let window = tauri::WebviewWindowBuilder::from_config(app, config)
+        .and_then(|builder| builder.focused(focused).build())
+        .map_err(|e| e.to_string())?;
+    webview_recovery::watch(&window)?;
+    watch_main(app, &window);
+
+    let (handle, main) = (app.clone(), window.clone());
+    app.run_on_main_thread(move || {
+        // Absent if the media session could not be set up at launch, which was logged then.
+        if let Some(media) = handle.try_state::<MediaReattach>() {
+            if let Err(e) = (media.0)(&main) {
+                eprintln!("[smtc] could not attach to the new window: {e}");
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(window)
+}
+
+/// When the main window was last moved or resized, until that is saved.
+#[derive(Default)]
+struct GeometryDirty(std::sync::Mutex<Option<std::time::Instant>>);
+
+/// Closing the main (UI) window quits the whole app, whatever other windows are open. Its
+/// moves and resizes are noted for [`save_geometry`].
+fn watch_main(app: &tauri::AppHandle, main: &tauri::WebviewWindow) {
+    let handle = app.clone();
+    main.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { .. } => handle.exit(0),
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            *handle.state::<GeometryDirty>().0.lock().unwrap() = Some(std::time::Instant::now());
+        }
+        _ => {}
+    });
+}
+
+/// Save window geometry ~1s after any move/resize (debounced): the window-state plugin only
+/// writes on clean exit, so without this a kill (installer upgrade, crash) would lose the
+/// position.
+fn save_geometry(app: &tauri::AppHandle) {
+    use std::time::Duration;
+    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+    let handle = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let due = handle
+            .state::<GeometryDirty>()
+            .0
+            .lock()
+            .unwrap()
+            .take_if(|t| t.elapsed() > Duration::from_millis(800))
+            .is_some();
+        if due {
+            // MUST be marshalled onto the main thread. `save_window_state`
+            // holds the plugin's state-cache mutex across `is_maximized()`,
+            // `outer_position()` etc.; called from any other thread each of
+            // those blocks on a round-trip to the event loop, which may
+            // itself be inside the plugin's own Moved/Resized handler
+            // waiting for that same mutex — a deadlock that freezes the
+            // whole app (diagnosed from a hang dump on v0.6.11).
+            // On the main thread tauri-runtime-wry's `send_user_message`
+            // short-circuits, so the getters resolve inline and the cache
+            // is only ever locked from one thread. `run_on_main_thread`
+            // itself only enqueues, so this loop never blocks.
+            let save_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = save_handle.save_window_state(StateFlags::all());
+            });
+        }
+    });
 }
 
 /// Is a network renderer (WiiM/DLNA) currently driving playback?
@@ -550,7 +670,10 @@ pub fn run() {
         }));
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.manage(webview_recovery::Recovery::default());
+    builder
         // MUST be registered first, per the plugin's contract.
         //
         // A second copy is not merely untidy now that Jarlid owns playback itself: both instances
@@ -578,6 +701,7 @@ pub fn run() {
         .manage(timeline::TimelineCtl::default())
         .manage(visualizer::VisualizerCtl::default())
         .manage(shows::ShowsCtl::default())
+        .manage(GeometryDirty::default())
         // Remember main-window position/size across launches.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
@@ -724,62 +848,20 @@ pub fn run() {
                 });
             }
 
-            // Closing the main (UI) window quits the whole app — otherwise the
-            // hidden engine window would keep the process alive with nothing visible.
-            //
-            // Window geometry is also saved ~1s after any move/resize (debounced):
-            // the window-state plugin only writes on clean exit, so without this a
-            // kill (installer upgrade, crash) would lose the position.
             if let Some(main) = app.get_webview_window("main") {
-                use std::sync::{Arc, Mutex};
-                use std::time::{Duration, Instant};
-                use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-
-                let dirty: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
-                let saver_dirty = dirty.clone();
-                let saver_handle = app.handle().clone();
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(Duration::from_millis(500));
-                    let due = {
-                        let mut d = saver_dirty.lock().unwrap();
-                        match *d {
-                            Some(t) if t.elapsed() > Duration::from_millis(800) => {
-                                *d = None;
-                                true
-                            }
-                            _ => false,
-                        }
-                    };
-                    if due {
-                        // MUST be marshalled onto the main thread. `save_window_state`
-                        // holds the plugin's state-cache mutex across `is_maximized()`,
-                        // `outer_position()` etc.; called from any other thread each of
-                        // those blocks on a round-trip to the event loop, which may
-                        // itself be inside the plugin's own Moved/Resized handler
-                        // waiting for that same mutex — a deadlock that freezes the
-                        // whole app (diagnosed from a hang dump on v0.6.11).
-                        // On the main thread tauri-runtime-wry's `send_user_message`
-                        // short-circuits, so the getters resolve inline and the cache
-                        // is only ever locked from one thread. `run_on_main_thread`
-                        // itself only enqueues, so this loop never blocks.
-                        let save_handle = saver_handle.clone();
-                        let _ = saver_handle.run_on_main_thread(move || {
-                            let _ = save_handle.save_window_state(StateFlags::all());
-                        });
-                    }
-                });
-
-                let handle = app.handle().clone();
-                main.on_window_event(move |event| match event {
-                    tauri::WindowEvent::CloseRequested { .. } => handle.exit(0),
-                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        *dirty.lock().unwrap() = Some(Instant::now());
-                    }
-                    _ => {}
-                });
+                watch_main(app.handle(), &main);
+                save_geometry(app.handle());
+                #[cfg(windows)]
+                if let Err(e) = webview_recovery::watch(&main) {
+                    eprintln!("[webview] main: can't recover if WebView2 fails: {e}");
+                }
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(windows)]
+            webview_recovery::on_run_event(app, &event);
+        });
 }

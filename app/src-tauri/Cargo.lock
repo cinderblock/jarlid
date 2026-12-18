@@ -2139,6 +2139,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "time",
  "tokio",
+ "webview2-com",
  "windows 0.61.3",
 ]
 

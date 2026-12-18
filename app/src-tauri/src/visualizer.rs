@@ -213,7 +213,7 @@ fn reconcile(app: &tauri::AppHandle) {
             settings::get(app).visualizer.window,
             app.get_webview_window(WINDOW),
         ) {
-            (true, None) => open_window(app),
+            (true, None) => open_window(app, true).map(|_| ()),
             (false, Some(window)) => {
                 if let Err(e) = window.destroy() {
                     eprintln!("[visualizer] could not close its window: {e}");
@@ -232,14 +232,22 @@ fn reconcile(app: &tauri::AppHandle) {
     }
 }
 
-fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+pub(crate) fn open_window(
+    app: &tauri::AppHandle,
+    focused: bool,
+) -> tauri::Result<tauri::WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App(WINDOW_PAGE.into()))
         .title("Jarlid Visualizer")
         .inner_size(960.0, 540.0)
         .min_inner_size(320.0, 180.0)
         // Black from the first frame, not a white flash before the page paints.
         .background_color(tauri::window::Color(0, 0, 0, 255))
+        .focused(focused)
         .build()?;
+    #[cfg(windows)]
+    if let Err(e) = crate::webview_recovery::watch(&window) {
+        eprintln!("[visualizer] can't recover if WebView2 fails: {e}");
+    }
     let handle = app.clone();
     window.on_window_event(move |event| match event {
         // Closed by the listener: the setting follows. Quitting the app destroys the window
@@ -253,7 +261,7 @@ fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         tauri::WindowEvent::Destroyed => forget(&handle.state::<VisualizerCtl>(), WINDOW),
         _ => {}
     });
-    Ok(())
+    Ok(window)
 }
 
 struct Analyser {
