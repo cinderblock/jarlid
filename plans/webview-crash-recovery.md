@@ -50,4 +50,4 @@ Code: `app/src-tauri/src/webview_recovery.rs`, and `open_main` in `lib.rs`.
   the rebuild
 - [x] Same copy, rebuild made to fail: the app restarted itself in 0.6 s with a working page
 - [ ] Not tested: with music playing, and pressing a media key or taskbar button after a rebuild
-- [ ] Shipped in an app release (not asked for yet)
+- [x] Shipped in v1.32.0 (2026-12-18), together with upcoming shows
