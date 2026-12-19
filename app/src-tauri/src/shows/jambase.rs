@@ -95,7 +95,9 @@ impl JamBase {
             return Ok(tour.shows.clone());
         }
         if !self.quota(key).await?.allows() {
-            return Err("This month's free JamBase calls are used up.".into());
+            return Err(format!(
+                "Jarlid stopped {RESERVE} calls short of your JamBase limit, so you aren't charged."
+            ));
         }
         let shows = self.ask(key, artist, near).await?;
         kept.retain(|_, t| now - t.at < KEEP);
@@ -234,7 +236,7 @@ fn refusal(status: u16, body: &Value) -> String {
             "Your JamBase trial has ended. Its Developer plan gives you a new key to save in Settings.".into()
         }
         (_, "quota-exceeded" | "quota-hard-cap") => {
-            "This month's free JamBase calls are used up.".into()
+            "Your free JamBase calls are used up.".into()
         }
         (_, "subscription-inactive" | "subscription-required" | "subscription-not-found") => {
             "That JamBase key has no active plan.".into()

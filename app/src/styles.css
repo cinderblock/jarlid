@@ -1006,7 +1006,8 @@ body.remote #tech {
    that it opens down, and scrolls if it must (shows.ts decides, and sets the height). */
 #shows-panel {
   position: absolute;
-  bottom: calc(100% + 6px);
+  /* Right up to the line's own margin, or a sliver of the artist shows between them. */
+  bottom: 100%;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1101,7 +1102,7 @@ body.remote #tech {
   font-size: 0.74rem;
 }
 #shows-note {
-  margin: 8px 10px 10px;
+  margin: 8px 10px 2px;
   color: var(--faint);
   font-size: 0.74rem;
   line-height: 1.4;
@@ -1112,7 +1113,7 @@ body.remote #tech {
 /* JamBase asks for a credit that can be read, near its data, linked to its site. */
 #shows-credit {
   align-self: flex-start;
-  margin: 8px 10px 10px;
+  margin: 6px 10px 2px;
   padding: 0;
   border: 0;
   background: none;
@@ -1129,7 +1130,11 @@ body.remote #tech {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 0 10px;
+  margin: 8px 10px 0;
+}
+.shows-actions .btn {
+  padding: 6px 12px;
+  font-size: 0.76rem;
 }
 
 /* ---- progress ---- */

@@ -271,21 +271,21 @@
           <section class="set-section">
             <h3>Upcoming shows</h3>
             <div class="set-item">
-              <b class="set-item-title">Show the artist's next shows</b>
+              <b class="set-item-title">Show the artist's live dates</b>
               <div class="set-item-text">
                 <p>A line under the artist when they have live dates coming up. Click it for the
                   dates and tickets. Pandora supplies the list, and stops at three shows.</p>
               </div>
               <div class="set-item-ctl">
-                <input id="set-shows" type="checkbox" aria-label="Show the artist's next shows" />
+                <input id="set-shows" type="checkbox" aria-label="Show the artist's live dates" />
               </div>
             </div>
 
             <div class="set-item" id="set-shows-distance-item">
               <b class="set-item-title">Distance from me</b>
               <div class="set-item-text">
-                <p>Says how far away each show is, and puts the nearest of them on the line. Asks
-                  Windows where this computer is. Your location stays on this computer.</p>
+                <p>Adds the distance to each show, and puts the nearest one listed on the line. Asks
+                  Windows where you are. Your location never leaves this computer.</p>
               </div>
               <div class="set-item-ctl">
                 <input id="set-shows-distance" type="checkbox" aria-label="Distance from me" />
@@ -298,16 +298,16 @@
               <b class="set-item-title">The whole tour</b>
               <div class="set-item-text">
                 <p>To find the closest date beyond Pandora's three, Jarlid can look up the whole
-                  tour on JamBase, with a key of your own. Past 1,000 lookups JamBase can charge your
-                  card, so Jarlid stops before that.</p>
+                  tour on JamBase, with a key of your own. Each lookup uses a call or more. JamBase
+                  can charge your card for calls past 1,000, so Jarlid stops 50 short.</p>
                 <ol class="set-steps" id="set-shows-key-steps">
-                  <li>Sign up with JamBase. Its
+                  <li>Pick one and sign up with JamBase. The
                     <button class="set-link" type="button" data-url="https://data.jambase.com/checkout/api/trial">free trial ↗</button>
-                    lasts 14 days and needs no card. Its
+                    lasts 14 days, with 1,000 calls in all and no card. The
                     <button class="set-link" type="button" data-url="https://data.jambase.com/checkout/api/developer/monthly">Developer plan ↗</button>
-                    is free for 1,000 lookups a month and covers the next six months, but needs a
-                    card on file. Moving from the trial to the plan later gives you a new key to
-                    save here.</li>
+                    is for personal use. It gives you 1,000 free calls a month and shows up to six
+                    months ahead, but needs a card on file. Moving from the trial to the plan later
+                    gives you a new key to save here.</li>
                   <li>Copy your key from
                     <button class="set-link" type="button" data-url="https://data.jambase.com/account/api-keys">Account &gt; API keys ↗</button>
                     on JamBase.</li>
@@ -778,7 +778,7 @@
               <button id="shows-credit" hidden>Concert data by JamBase ↗</button>
               <div class="shows-actions">
                 <button id="shows-locate" class="btn"></button>
-                <button id="shows-further" class="btn" hidden>Look through the whole tour…</button>
+                <button id="shows-further" class="btn" hidden>Add the whole tour…</button>
                 <button id="shows-all" class="btn">All dates on Songkick ↗</button>
               </div>
             </div>

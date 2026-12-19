@@ -143,7 +143,7 @@ function render() {
   root.hidden = !lead && !failed;
   if (root.hidden) return;
   if (!lead) {
-    line.textContent = "Couldn't check for shows. Try again";
+    line.textContent = "Couldn't check for shows · Try again";
     return;
   }
   line.textContent = [leadText(found.whole, !!place), cityText(lead), dateText(lead.date, locale, new Date()), away(lead)]
@@ -153,7 +153,7 @@ function render() {
   heading.textContent = playing?.artist ?? "";
   order.hidden = !place || shows.length < 2;
   list.replaceChildren(...(place && orderNearest.checked ? byDistance(shows, place) : shows).map(row));
-  const status = placePending ? "Finding out where you are…" : placeFailed;
+  const status = placePending ? "Finding your location…" : placeFailed;
   note.textContent = [sourceText(found), found.problem, status].filter(Boolean).join(" ");
   credit.hidden = !found.jambase;
   // One question at a time: where you are comes first, as the rest of the tour is for finding the
@@ -167,10 +167,11 @@ function render() {
 /** Open the panel where it fits: above the line, or below when only that side has the room. */
 function fit() {
   if (panel.hidden) return;
-  const MARGIN = 14 + 6; // clear of the window's edge, and of the line
+  const EDGE = 14; // clear of the window's edge
+  const GAP = 6; // clear of the line, as in styles.css
   const at = root.getBoundingClientRect();
-  const above = at.top - MARGIN;
-  const below = innerHeight - at.bottom - MARGIN;
+  const above = at.top - EDGE;
+  const below = innerHeight - at.bottom - EDGE - GAP;
   panel.style.maxHeight = "";
   const down = panel.offsetHeight > above && below > above;
   panel.classList.toggle("down", down);

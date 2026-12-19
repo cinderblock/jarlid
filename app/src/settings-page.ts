@@ -730,10 +730,10 @@ async function refreshShowsKey() {
   showsKeyRemove.hidden = !s.saved;
   const count = (n: number) => n.toLocaleString();
   if (!s.saved) showsKeyStatus.textContent = "";
-  else if (s.problem) showsKeyStatus.textContent = `Your key is saved, but: ${s.problem}`;
+  else if (s.problem) showsKeyStatus.textContent = `Your key is saved. ${s.problem}`;
   else if (s.used === null || s.quota === null) showsKeyStatus.textContent = "Your key is saved.";
   else
-    showsKeyStatus.textContent = `Your key is saved. ${count(s.used)} of ${count(s.quota)} lookups used this month.`;
+    showsKeyStatus.textContent = `Your key is saved. ${count(s.used)} of ${count(s.quota)} calls used.`;
 }
 
 showsKeyForm.addEventListener("submit", async (e) => {

@@ -78,8 +78,8 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - [x] Verified: Rust and `bun` tests, and 38 headless checks of the built page with a mocked
   bridge, at 1100x820, 1000x620, 1600x900, 1600x620, 720x900, and 720x560.
 - [x] README.
-- [ ] Gemini review of the copy and UX. Quota was used up on 2026-12-18. The user is fine with it
-  coming after the release; scheduled for 2026-12-19 2:30 PM PST (22:30Z) in the same thread.
+- [x] Gemini review of the copy and UX (2026-12-19). Wording fixed throughout, "calls" everywhere
+  as JamBase says it, the panel covers the artist line, and its buttons fit one row. Not released yet.
 - [x] Windows location: answered in 0.24 s on noook, 2026-12-18
   (`cargo test windows_says_where_we_are -- --ignored --nocapture`).
 - [x] Released in v1.32.0 (2026-12-18).
@@ -90,7 +90,15 @@ their tour dates, ideally filtered to near me, or nearest to me.
 
 ## Open questions
 
-None.
+From the Gemini review, waiting for the user's word:
+
+1. A saved key that has stopped working (an ended trial) is a dead end: Settings hides the steps
+   and the key field until "Remove key" is pressed, and the panel hides its button to Settings.
+   Recommended: show the steps and field again whenever there is a problem with the key, and keep
+   the panel's button then.
+2. Smaller ones: a fade under a list that scrolls; a hint that the line can be clicked (a faint
+   pill or a chevron); errors on a line of their own in the panel; the key's status under its field;
+   a narrower key section in wide windows.
 
 ## Things not to do
 

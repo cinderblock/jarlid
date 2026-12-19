@@ -106,7 +106,7 @@ export const leadText = (whole: boolean, placed: boolean) => (whole && placed ? 
 
 /** What the panel says about where its list ends. */
 export function sourceText(u: Pick<Upcoming, "whole" | "jambase">): string {
-  if (u.jambase) return "JamBase's free plan looks six months ahead.";
+  if (u.jambase) return "JamBase's free plan lists shows up to six months ahead.";
   return u.whole ? "" : "Pandora lists an artist's next three shows at most.";
 }
 
