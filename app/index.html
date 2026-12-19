@@ -298,16 +298,27 @@
               <b class="set-item-title">The whole tour</b>
               <div class="set-item-text">
                 <p>To find the closest date beyond Pandora's three, Jarlid can look up the whole
-                  tour on JamBase, with a key of your own. JamBase's free Developer plan covers
-                  the next six months and 1,000 lookups a month. It needs a card on file, and
-                  charges for lookups past that, so Jarlid stops before they run out.</p>
+                  tour on JamBase, with a key of your own. Past 1,000 lookups JamBase can charge your
+                  card, so Jarlid stops before that.</p>
+                <ol class="set-steps" id="set-shows-key-steps">
+                  <li>Sign up with JamBase. Its
+                    <button class="set-link" type="button" data-url="https://data.jambase.com/checkout/api/trial">free trial ↗</button>
+                    lasts 14 days and needs no card. Its
+                    <button class="set-link" type="button" data-url="https://data.jambase.com/checkout/api/developer/monthly">Developer plan ↗</button>
+                    is free for 1,000 lookups a month and covers the next six months, but needs a
+                    card on file. Moving from the trial to the plan later gives you a new key to
+                    save here.</li>
+                  <li>Copy your key from
+                    <button class="set-link" type="button" data-url="https://data.jambase.com/account/api-keys">Account &gt; API keys ↗</button>
+                    on JamBase.</li>
+                  <li>Paste it below and press Save.</li>
+                </ol>
                 <p id="set-shows-key-status" class="set-item-status" aria-live="polite"></p>
               </div>
               <form class="set-item-ctl" id="set-shows-key-form">
                 <input id="set-shows-key" class="field" type="text" placeholder="JamBase API key"
                   aria-label="JamBase API key" autocomplete="off" spellcheck="false" />
                 <button id="set-shows-key-save" class="btn" type="submit">Save</button>
-                <button id="set-shows-key-get" class="btn" type="button">Get a key ↗</button>
                 <button id="set-shows-key-remove" class="btn" type="button" hidden>Remove key</button>
               </form>
             </div>

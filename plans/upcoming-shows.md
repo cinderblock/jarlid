@@ -57,7 +57,10 @@ their tour dates, ideally filtered to near me, or nearest to me.
     many are left, so the app can stop itself. The plan **needs a card on file**; the 14-day trial
     doesn't, and stops at 1,000 calls. One call finds most artists: `/v3/events?artistName=`, key
     as a Bearer token. The name is a keyword search, so results are filtered by exact name.
-    Not confirmed: that the free plan sends coordinates (the trial has the top plan's fields).
+    The free plan sends coordinates and ticket links, by the table on their pricing page.
+    A trial key (`jbd_trial_…`) stops after 14 days or 1,000 calls; the Developer plan then
+    issues a **new** key. Direct pages: `/checkout/api/trial`, `/checkout/api/developer/monthly`,
+    `/account/api-keys` (asks for a sign-in first, then goes there).
 
 - The line is out of the flow in the 26px above the progress bar. The narrow layout had cut that
   gap to 16px, which the line overlapped; it is 26px there too now, and the art's height budget
@@ -71,6 +74,7 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - [x] Rust: `crates/pandora/src/shows.rs`, `app/src-tauri/src/shows.rs`, `settings::Shows`.
 - [x] UI: `app/src/shows.ts` (line and panel), `shows-text.ts` (wording, distance), Settings
   section.
+- [x] Setup steps with links in Settings, shown until a key is saved. Not released yet.
 - [x] Verified: Rust and `bun` tests, and 38 headless checks of the built page with a mocked
   bridge, at 1100x820, 1000x620, 1600x900, 1600x620, 720x900, and 720x560.
 - [x] README.

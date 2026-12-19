@@ -2714,6 +2714,30 @@ body.remote #remote-vol-wrap {
   flex-direction: column;
   align-items: stretch;
 }
+/* How to set something up, shown until it is. */
+.set-steps {
+  margin: 8px 0 0;
+  padding-left: 1.5em;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.set-steps li + li {
+  margin-top: 4px;
+}
+/* A web page named mid-sentence. */
+.set-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.set-link:hover {
+  color: var(--accent);
+}
 /* A live fact about the setting rather than an explanation of it — which device is
    actually in use, what the current taper does. Distinguished from the description
    so it doesn't read as more prose. */

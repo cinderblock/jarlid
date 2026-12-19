@@ -230,7 +230,9 @@ fn refusal(status: u16, body: &Value) -> String {
         .or_else(|| body["type"].as_str()?.rsplit('/').next())
         .unwrap_or_default();
     match (status, code) {
-        (_, "trial-expired") => "Your JamBase trial has ended.".into(),
+        (_, "trial-expired") => {
+            "Your JamBase trial has ended. Its Developer plan gives you a new key to save in Settings.".into()
+        }
         (_, "quota-exceeded" | "quota-hard-cap") => {
             "This month's free JamBase calls are used up.".into()
         }
@@ -574,7 +576,7 @@ mod tests {
         });
         assert_eq!(refusal(401, &body), "JamBase doesn't accept that key.");
         let body = json!({ "type": "https://api.data.jambase.com/errors/trial-expired" });
-        assert_eq!(refusal(401, &body), "Your JamBase trial has ended.");
+        assert!(refusal(401, &body).starts_with("Your JamBase trial has ended."));
         assert_eq!(refusal(500, &Value::Null), "JamBase said no (500).");
     }
 

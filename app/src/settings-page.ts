@@ -52,7 +52,7 @@ const showsKeyItem = $("set-shows-key-item");
 const showsKeyForm = $<HTMLFormElement>("set-shows-key-form");
 const showsKey = $<HTMLInputElement>("set-shows-key");
 const showsKeySave = $<HTMLButtonElement>("set-shows-key-save");
-const showsKeyGet = $<HTMLButtonElement>("set-shows-key-get");
+const showsKeySteps = $("set-shows-key-steps");
 const showsKeyRemove = $<HTMLButtonElement>("set-shows-key-remove");
 const showsKeyStatus = $("set-shows-key-status");
 const debugLogPath = $("set-debug-log-path");
@@ -726,7 +726,7 @@ async function refreshShowsKey() {
     showsKeyStatus.textContent = String(err);
     return;
   }
-  showsKey.hidden = showsKeySave.hidden = showsKeyGet.hidden = s.saved;
+  showsKey.hidden = showsKeySave.hidden = showsKeySteps.hidden = s.saved;
   showsKeyRemove.hidden = !s.saved;
   const count = (n: number) => n.toLocaleString();
   if (!s.saved) showsKeyStatus.textContent = "";
@@ -750,11 +750,12 @@ showsKeyForm.addEventListener("submit", async (e) => {
   }
   showsKeySave.disabled = false;
 });
-showsKeyGet.addEventListener("click", () => {
-  openUrl("https://data.jambase.com/pricing").catch((err) => {
-    showsKeyStatus.textContent = `Couldn't open the browser: ${err}`;
+for (const link of showsKeySteps.querySelectorAll<HTMLButtonElement>("[data-url]"))
+  link.addEventListener("click", () => {
+    openUrl(link.dataset.url!).catch((err) => {
+      showsKeyStatus.textContent = `Couldn't open the browser: ${err}`;
+    });
   });
-});
 showsKeyRemove.addEventListener("click", async () => {
   try {
     await invoke("shows_clear_key");
