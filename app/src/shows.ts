@@ -4,7 +4,8 @@
 // is sized from what is left over and must not change size from song to song (see `--stage-base`
 // in styles.css). No shows, no line.
 //
-// Pandora lists only an artist's three soonest shows, so the panel says so and links to the rest.
+// Pandora lists only an artist's three soonest shows. With a JamBase key of the listener's own the
+// list is the whole tour; without one the panel says where it stops. Either way it links to the rest.
 // See plans/upcoming-shows.md.
 
 import { invoke } from "@tauri-apps/api/core";
@@ -12,14 +13,18 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   allDatesUrl,
+  byDistance,
   cityText,
   dateText,
   distanceKm,
   distanceText,
   headline,
+  leadText,
+  sourceText,
   timeText,
   type Place,
   type Show,
+  type Upcoming,
 } from "./shows-text";
 
 /** As `settings::Shows`. */
@@ -36,6 +41,10 @@ const panel = $("shows-panel");
 const heading = $("shows-heading");
 const list = $("shows-list");
 const note = $("shows-note");
+const order = $("shows-order");
+const orderNearest = $<HTMLInputElement>("shows-order-nearest");
+const credit = $<HTMLButtonElement>("shows-credit");
+const further = $<HTMLButtonElement>("shows-further");
 const locate = $<HTMLButtonElement>("shows-locate");
 const all = $<HTMLButtonElement>("shows-all");
 
@@ -44,7 +53,8 @@ const locale = navigator.language;
 /** Unknown until Rust answers, and nothing is looked up before then. */
 let prefs: ShowsPrefs | null = null;
 let playing: { track?: string; artist: string } | null = null;
-let shows: Show[] = [];
+const NOTHING: Upcoming = { shows: [], whole: true, jambase: false, keyed: false, problem: null };
+let found = NOTHING;
 /** Why the last lookup failed, or "". */
 let failed = "";
 let place: Place | null = null;
@@ -53,6 +63,13 @@ let placeFailed = "";
 let placePending = false;
 /** Which lookup an answer belongs to; a song change makes the older ones stale. */
 let token = 0;
+
+let openSettings = () => {};
+
+/** `openSettings` shows the JamBase key's place in Settings. */
+export function init(opts: { openSettings: () => void }) {
+  openSettings = opts.openSettings;
+}
 
 /** The song on screen changed. `track` is Pandora's id, which a speaker can't tell us. */
 export function setPlaying(next: { track?: string; artist: string }) {
@@ -67,20 +84,20 @@ export function setPlaying(next: { track?: string; artist: string }) {
 
 async function load() {
   const mine = ++token;
-  shows = [];
+  found = NOTHING;
   failed = "";
   render();
   if (!prefs?.enabled || !playing?.artist) return;
   try {
-    const found = await invoke<Show[]>("upcoming_shows", { track: playing.track ?? null, artist: playing.artist });
+    const answer = await invoke<Upcoming>("upcoming_shows", { track: playing.track ?? null, artist: playing.artist });
     if (mine !== token) return;
-    shows = found;
+    found = answer;
   } catch (e) {
     if (mine !== token) return;
     failed = String(e);
   }
   render();
-  if (shows.length) void findPlace();
+  if (found.shows.length) void findPlace();
 }
 
 /** Ask where we are, once distances are wanted and there is something to measure to. */
@@ -111,7 +128,7 @@ function applyPrefs(next: ShowsPrefs) {
     return;
   }
   render();
-  if (shows.length) void findPlace();
+  if (found.shows.length) void findPlace();
 }
 
 /** How far a show is, as text; "" when we can't say. */
@@ -121,6 +138,7 @@ function away(s: Show): string {
 }
 
 function render() {
+  const { shows } = found;
   const lead = headline(shows, place);
   root.hidden = !lead && !failed;
   if (root.hidden) return;
@@ -128,14 +146,19 @@ function render() {
     line.textContent = "Couldn't check for shows. Try again";
     return;
   }
-  line.textContent = ["On tour", cityText(lead), dateText(lead.date, locale, new Date()), away(lead)]
+  line.textContent = [leadText(found.whole, !!place), cityText(lead), dateText(lead.date, locale, new Date()), away(lead)]
     .filter(Boolean)
     .join(" · ");
 
   heading.textContent = playing?.artist ?? "";
-  list.replaceChildren(...shows.map(row));
+  order.hidden = !place || shows.length < 2;
+  list.replaceChildren(...(place && orderNearest.checked ? byDistance(shows, place) : shows).map(row));
   const status = placePending ? "Finding out where you are…" : placeFailed;
-  note.textContent = ["Pandora lists an artist's next three shows at most.", status].filter(Boolean).join(" ");
+  note.textContent = [sourceText(found), found.problem, status].filter(Boolean).join(" ");
+  credit.hidden = !found.jambase;
+  // One question at a time: where you are comes first, as the rest of the tour is for finding the
+  // nearest of it.
+  further.hidden = !place || found.whole || found.keyed;
   locate.hidden = placePending || !!place || (!!prefs?.distance && !placeFailed);
   locate.textContent = placeFailed ? "Try location again" : "Show distance from me";
   fit();
@@ -193,7 +216,7 @@ function close() {
 }
 
 btn.addEventListener("click", () => {
-  if (!shows.length) {
+  if (!found.shows.length) {
     void load();
     return;
   }
@@ -212,6 +235,12 @@ locate.addEventListener("click", () => {
     render();
   });
 });
+order.addEventListener("change", render);
+credit.addEventListener("click", () => open("https://www.jambase.com"));
+further.addEventListener("click", () => {
+  close();
+  openSettings();
+});
 all.addEventListener("click", () => playing && open(allDatesUrl(playing.artist)));
 window.addEventListener("click", (e) => {
   // A row redrawn by its own click is no longer inside anything, so ask the path instead.
@@ -223,6 +252,8 @@ window.addEventListener("keydown", (e) => {
   btn.focus();
 });
 
+// The JamBase key came or went.
+void listen("shows://changed", () => void load()).catch((e) => console.error("could not listen for a JamBase key", e));
 void listen<{ shows: ShowsPrefs }>("settings://changed", (e) => applyPrefs(e.payload.shows)).catch((e) =>
   console.error("could not listen for settings changes", e)
 );

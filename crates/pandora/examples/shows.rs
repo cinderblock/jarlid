@@ -20,9 +20,10 @@ async fn main() -> pandora::Result<()> {
         };
         println!("{who}: {artists:?}");
         for artist in artists {
-            for s in client.shows(&artist).await? {
+            for s in client.shows(&artist.id).await? {
                 println!(
-                    "  {artist} · {} · {} · {} {}",
+                    "  {} · {} · {} · {} {}",
+                    artist.name,
                     s.date,
                     s.venue_name.unwrap_or_default(),
                     s.city.unwrap_or_default(),

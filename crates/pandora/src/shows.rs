@@ -13,6 +13,18 @@ use serde_json::{json, Value};
 use crate::rest::Client;
 use crate::Result;
 
+/// The most shows Pandora lists for one artist. A list this long may be missing the rest of a tour; a
+/// shorter one is all there is.
+pub const MOST: usize = 3;
+
+/// Somebody who can play a show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artist {
+    /// `AR:…`
+    pub id: String,
+    pub name: String,
+}
+
 /// One show. Every field can be missing, as with everything else in this API (see `models`).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -35,19 +47,19 @@ pub struct Show {
 }
 
 impl Client {
-    /// The artists on a track (`TR:…`), as ids [`Client::shows`] takes.
-    pub async fn artists_of_track(&self, track_id: &str) -> Result<Vec<String>> {
-        let found = self.annotate(track_id).await?;
+    /// The artists on a track (`TR:…`).
+    pub async fn artists_of_track(&self, track_id: &str) -> Result<Vec<Artist>> {
+        let found = self.annotate(&[track_id]).await?;
         let Some(artist) = found[track_id]["artistId"].as_str() else {
             return Ok(Vec::new());
         };
-        let details = self.annotate(artist).await?;
-        Ok(members(artist, &details[artist]))
+        let details = self.annotate(&[artist]).await?;
+        self.members(artist, &details[artist]).await
     }
 
     /// The artists called exactly `name`, for a song we know only by its words (one a speaker is
     /// playing). Empty when nobody is called that: a near miss is somebody else's tour.
-    pub async fn artists_named(&self, name: &str) -> Result<Vec<String>> {
+    pub async fn artists_named(&self, name: &str) -> Result<Vec<Artist>> {
         let found = self
             .call(
                 "v3/sod/search",
@@ -63,7 +75,21 @@ impl Client {
                 }),
             )
             .await?;
-        Ok(named(&found, name))
+        match named(&found, name) {
+            Some(id) => self.members(id, &found["annotations"][id]).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Pandora files a collaboration ("Metallica & Queen") as an artist of its own, which never
+    /// tours. Its members do.
+    async fn members(&self, id: &str, annotation: &Value) -> Result<Vec<Artist>> {
+        let members = member_ids(annotation);
+        if members.is_empty() {
+            return Ok(vec![artist(id, annotation)]);
+        }
+        let found = self.annotate(&members).await?;
+        Ok(members.iter().map(|m| artist(m, &found[*m])).collect())
     }
 
     /// The artist's next shows, at most three.
@@ -77,46 +103,43 @@ impl Client {
         Ok(serde_json::from_value(found["artistEvents"].clone())?)
     }
 
-    async fn annotate(&self, id: &str) -> Result<Value> {
+    async fn annotate(&self, ids: &[&str]) -> Result<Value> {
         self.call(
             "v4/catalog/annotateObjects",
-            json!({ "pandoraIds": [id], "annotateAlbumTracks": false }),
+            json!({ "pandoraIds": ids, "annotateAlbumTracks": false }),
         )
         .await
     }
 }
 
-/// Pandora files a collaboration ("Metallica & Queen") as an artist of its own, which never tours.
-/// Its members do.
-fn members(id: &str, annotation: &Value) -> Vec<String> {
-    let members: Vec<String> = annotation["primaryArtists"]
+fn member_ids(annotation: &Value) -> Vec<&str> {
+    annotation["primaryArtists"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect();
-    if members.is_empty() {
-        vec![id.to_string()]
-    } else {
-        members
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn artist(id: &str, annotation: &Value) -> Artist {
+    Artist {
+        id: id.to_string(),
+        name: annotation["name"].as_str().unwrap_or_default().to_string(),
     }
 }
 
 /// The best-ranked artist in a search answer whose name is `name`, ignoring case.
-fn named(found: &Value, name: &str) -> Vec<String> {
+fn named<'a>(found: &'a Value, name: &str) -> Option<&'a str> {
     let wanted = name.trim().to_lowercase();
     found["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
+        .as_array()?
+        .iter()
         .filter_map(Value::as_str)
         .find(|id| {
             found["annotations"][*id]["name"]
                 .as_str()
                 .is_some_and(|n| n.trim().to_lowercase() == wanted)
         })
-        .map(|id| members(id, &found["annotations"][id]))
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -136,15 +159,17 @@ mod tests {
 
     #[test]
     fn a_name_matches_exactly_or_not_at_all() {
-        assert_eq!(named(&search(), "METALLICA "), ["AR:1"]);
-        assert!(named(&search(), "Metal").is_empty());
-        assert!(named(&json!({}), "Metallica").is_empty());
+        assert_eq!(named(&search(), "METALLICA "), Some("AR:1"));
+        assert_eq!(named(&search(), "Metal"), None);
+        assert_eq!(named(&json!({}), "Metallica"), None);
     }
 
     #[test]
-    fn a_collaboration_is_its_members() {
-        assert_eq!(named(&search(), "Metallica & Queen"), ["AR:1", "AR:9"]);
-        assert_eq!(members("AR:5", &json!({})), ["AR:5"]);
+    fn a_collaboration_has_members() {
+        let found = search();
+        assert_eq!(member_ids(&found["annotations"]["AR:2"]), ["AR:1", "AR:9"]);
+        assert!(member_ids(&found["annotations"]["AR:1"]).is_empty());
+        assert!(member_ids(&json!({})).is_empty());
     }
 
     /// As Pandora sent it on 2026-12-18: Songkick's shows outside the US carry no `state`.

@@ -274,7 +274,7 @@
               <b class="set-item-title">Show the artist's next shows</b>
               <div class="set-item-text">
                 <p>A line under the artist when they have live dates coming up. Click it for the
-                  dates and tickets. Pandora supplies the list, three shows at most.</p>
+                  dates and tickets. Pandora supplies the list, and stops at three shows.</p>
               </div>
               <div class="set-item-ctl">
                 <input id="set-shows" type="checkbox" aria-label="Show the artist's next shows" />
@@ -290,6 +290,26 @@
               <div class="set-item-ctl">
                 <input id="set-shows-distance" type="checkbox" aria-label="Distance from me" />
               </div>
+            </div>
+
+            <!-- The listener's own key. It is typed here once and goes to Windows' credential
+                 store; nothing ever sends it back to this page. -->
+            <div class="set-item set-item-wide" id="set-shows-key-item">
+              <b class="set-item-title">The whole tour</b>
+              <div class="set-item-text">
+                <p>To find the closest date beyond Pandora's three, Jarlid can look up the whole
+                  tour on JamBase, with a key of your own. JamBase's free Developer plan covers
+                  the next six months and 1,000 lookups a month. It needs a card on file, and
+                  charges for lookups past that, so Jarlid stops before they run out.</p>
+                <p id="set-shows-key-status" class="set-item-status" aria-live="polite"></p>
+              </div>
+              <form class="set-item-ctl" id="set-shows-key-form">
+                <input id="set-shows-key" class="field" type="text" placeholder="JamBase API key"
+                  aria-label="JamBase API key" autocomplete="off" spellcheck="false" />
+                <button id="set-shows-key-save" class="btn" type="submit">Save</button>
+                <button id="set-shows-key-get" class="btn" type="button">Get a key ↗</button>
+                <button id="set-shows-key-remove" class="btn" type="button" hidden>Remove key</button>
+              </form>
             </div>
           </section>
 
@@ -732,10 +752,22 @@
             </button>
             <div id="shows-panel" role="dialog" aria-labelledby="shows-heading" hidden>
               <h3 id="shows-heading"></h3>
+              <div id="shows-order" class="segmented" role="radiogroup" aria-label="Order" hidden>
+                <label class="seg">
+                  <input type="radio" name="shows-order" id="shows-order-nearest" checked />
+                  <span>Nearest</span>
+                </label>
+                <label class="seg">
+                  <input type="radio" name="shows-order" />
+                  <span>Soonest</span>
+                </label>
+              </div>
               <div id="shows-list"></div>
               <p id="shows-note" aria-live="polite"></p>
+              <button id="shows-credit" hidden>Concert data by JamBase ↗</button>
               <div class="shows-actions">
                 <button id="shows-locate" class="btn"></button>
+                <button id="shows-further" class="btn" hidden>Look through the whole tour…</button>
                 <button id="shows-all" class="btn">All dates on Songkick ↗</button>
               </div>
             </div>

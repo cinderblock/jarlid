@@ -9,10 +9,17 @@ their tour dates, ideally filtered to near me, or nearest to me.
 
 ## Decisions
 
-- **Source: Pandora's own concert list** (`v1/mip/getArtistPageConcerts`), which pandora.com shows
+- **The whole tour comes from JamBase, with a key each listener gets themselves** (approved
+  2026-12-18, after Ticketmaster turned out not to give hobbyists one). Saved from Settings into
+  Windows Credential Manager; the page never gets it back. `app/src-tauri/src/shows/jambase.rs`.
+  - Asked only when Pandora's list is full at three. A shorter list is the whole tour already.
+  - Never spends money: reads `/v3/quota` (free) before each lookup, stops with 50 calls left, and
+    doesn't ask if the count can't be read. Answers are kept on disk for two days.
+  - Several artists of one name: the one who plays on Pandora's dates, else none.
+  - "Nearest show" is said only when the list wasn't cut short and the location is known.
+- **First source: Pandora's own concert list** (`v1/mip/getArtistPageConcerts`), which pandora.com shows
   on artist pages. It carries Ticketmaster and Songkick shows with coordinates and ticket links,
-  and needs no new account or key. `app/src-tauri/src/shows.rs` has a `Source` trait with this one
-  implementation behind it, so a second source can be added.
+  and needs no new account or key. Read in `crates/pandora/src/shows.rs`.
 - **Asked anonymously**, not with the listener's account (see Findings).
 - **Location: Windows' own location service**, only after it is asked for. The position stays on
   the computer; no third-party geolocation.
@@ -25,7 +32,7 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - Pandora returns **only the 3 soonest shows**. `limit`, `count`, `pageSize`, `offset`, `page`,
   `latitude`/`longitude` and `zipCode` change nothing, and pandora.com's own client sends only
   the artist id. So "nearest" means nearest of those 3: Iron Maiden's list stops at Portland on
-  2027-04-18, two days before Wheatland, CA. Hence the link to all dates, and Open question 1.
+  2027-04-18, two days before Wheatland, CA. Hence the link to all dates, and JamBase.
 - The request body must say `pandoraId`. `artistPandoraId` and the rest answer `200` with an
   empty list.
 - **A signed-in (tuner) token also answers `200` with an empty list**, for artists whose shows the
@@ -47,9 +54,10 @@ their tour dates, ideally filtered to near me, or nearest to me.
   - JamBase: **yes**. Its free Developer plan allows "Hobby and non-commercial applications".
     1,000 calls a month, shows up to 6 months ahead, "Concert data by JamBase" must be shown.
     Calls past 1,000 are **billed at $0.05, not refused**; `GET /v3/quota` is free and says how
-    many are left, so the app can stop itself. Two calls per artist: `/v3/artists?artistName=`,
-    then `/v3/artists/{id}?expandUpcomingEvents=true`, key as a Bearer token. Not confirmed: that
-    the free plan sends coordinates, and whether signing up needs a card.
+    many are left, so the app can stop itself. The plan **needs a card on file**; the 14-day trial
+    doesn't, and stops at 1,000 calls. One call finds most artists: `/v3/events?artistName=`, key
+    as a Bearer token. The name is a keyword search, so results are filtered by exact name.
+    Not confirmed: that the free plan sends coordinates (the trial has the top plan's fields).
 
 - The line is out of the flow in the 26px above the progress bar. The narrow layout had cut that
   gap to 16px, which the line overlapped; it is 26px there too now, and the art's height budget
@@ -68,20 +76,19 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - [x] README.
 - [ ] Gemini review of the copy and UX. Quota was used up on 2026-12-18. The user is fine with it
   coming after the release; scheduled for 2026-12-19 2:30 PM PST (22:30Z) in the same thread.
-- [ ] Windows location tried in the real app. It is the one part not run: it can raise a Windows
-  permission prompt, so it is the user's to click.
+- [x] Windows location: answered in 0.24 s on noook, 2026-12-18
+  (`cargo test windows_says_where_we_are -- --ignored --nocapture`).
 - [x] Released in v1.32.0 (2026-12-18).
-- [ ] Nearest show of the whole tour, with each listener's own key (asked for 2026-12-18). Waits on
-  Open question 1.
+- [x] Whole tour from JamBase written, with tests against its published API spec.
+- [ ] Tried with a real key. `JAMBASE_ARTIST="Iron Maiden" cargo test jambase_answers -- --ignored
+  --nocapture` uses the saved one. Check the coordinates, names, and links it sends.
 
 ## Open questions
 
-1. The user asked for the nearest of all planned dates, with a Ticketmaster key each listener gets
-   at runtime. Ticketmaster doesn't give listeners keys (see Findings). Recommended: the same
-   feature with a JamBase key, with the app stopping itself short of the 1,000 free calls.
+None.
 
 ## Things not to do
 
 - Don't ask with the signed-in token.
 - Don't send listeners to Ticketmaster's sign-up: they would have to say they are a business.
-- Don't call the list "all shows" or the headline "the nearest show": it is the nearest of 3.
+- Don't call the headline "nearest show" when Pandora's list was cut: it is the nearest of 3.

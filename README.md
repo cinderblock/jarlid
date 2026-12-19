@@ -134,7 +134,10 @@ anywhere in it.
   away each show is, and lead with the nearest; that is off until you ask for it, because it asks
   Windows where you are. Your location stays on your computer. The list is Pandora's own, from
   Ticketmaster and Songkick, and stops at an artist's next three shows, so the panel links to
-  every date on Songkick too.
+  every date on Songkick too. To find the closest date of a whole tour, save a
+  [JamBase](https://data.jambase.com/pricing) API key of your own in Settings: its free plan covers
+  the next six months. Past 1,000 lookups a month JamBase charges the card on file, so Jarlid stops
+  short of that.
 - **Native Windows media integration**: hardware media keys and the volume-flyout / lock-screen
   media panel (title, artist, album art, live state) via a real SMTC session, fed from the player
   itself rather than inferred from a page. Plus a **taskbar thumbnail toolbar** (thumbs down ·

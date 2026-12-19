@@ -2119,6 +2119,7 @@ dependencies = [
  "base64 0.22.1",
  "engine",
  "if-addrs",
+ "keyring",
  "pandora",
  "reqwest 0.12.28",
  "resvg",
@@ -2139,6 +2140,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "time",
  "tokio",
+ "unicode-normalization",
  "webview2-com",
  "windows 0.61.3",
 ]

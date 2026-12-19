@@ -2608,6 +2608,7 @@ $("settings-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   settingsPage.open();
 });
+upcomingShows.init({ openSettings: () => settingsPage.open("set-shows-key-item") });
 // Find a song saved for this station. Local playback only: the button is hidden while the
 // screen shows the speakers, and Ctrl+F does nothing then either.
 findSong.init({

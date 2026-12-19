@@ -1009,6 +1009,8 @@ body.remote #tech {
   bottom: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
   width: min(400px, calc(100vw - 28px));
   overflow-y: auto;
   scrollbar-width: thin;
@@ -1020,6 +1022,17 @@ body.remote #tech {
   box-shadow: 0 16px 50px var(--sh);
   text-align: left;
 }
+/* A whole tour scrolls by itself, so that what is under it (JamBase's credit, the buttons) stays in
+   view. The panel scrolls too only when there isn't room for even one show. */
+#shows-panel > * {
+  flex: none;
+}
+#shows-panel > #shows-list {
+  flex: 0 1 auto;
+  min-height: 52px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
 #shows-panel.down {
   top: calc(100% + 6px);
   bottom: auto;
@@ -1027,6 +1040,15 @@ body.remote #tech {
 #shows-heading {
   margin: 0 10px 6px;
   font-size: 0.95rem;
+}
+/* Compact beside the Settings page's: this one sits in a small panel. */
+#shows-order {
+  align-self: flex-start;
+  margin: 0 10px 6px;
+}
+#shows-order .seg {
+  padding: 4px 10px;
+  font-size: 0.76rem;
 }
 .show-row {
   display: flex;
@@ -1083,6 +1105,25 @@ body.remote #tech {
   color: var(--faint);
   font-size: 0.74rem;
   line-height: 1.4;
+}
+#shows-note:empty {
+  display: none;
+}
+/* JamBase asks for a credit that can be read, near its data, linked to its site. */
+#shows-credit {
+  align-self: flex-start;
+  margin: 8px 10px 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 0.74rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#shows-credit:hover {
+  color: var(--fg);
 }
 .shows-actions {
   display: flex;

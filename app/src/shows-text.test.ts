@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allDatesUrl, cityText, dateText, distanceKm, distanceText, headline, timeText, type Show } from "./shows-text";
+import { allDatesUrl, byDistance, cityText, dateText, distanceKm, distanceText, headline, leadText, sourceText, timeText, type Show } from "./shows-text";
 
 const show = (over: Partial<Show>): Show => ({
   date: "2027-04-14",
@@ -57,7 +57,30 @@ describe("headline", () => {
   });
 });
 
+describe("order", () => {
+  test("is nearest first, then soonest, with the unplaceable last", () => {
+    const lost = show({ city: "Somewhere" });
+    const second = { ...portland, date: "2027-04-19" };
+    const shows = [lost, tacoma, portland, second];
+    expect(byDistance(shows, oakland)).toEqual([portland, second, tacoma, lost]);
+    expect(shows[0]).toBe(lost);
+  });
+});
+
 describe("wording", () => {
+  test("says nearest only when nothing nearer can be missing", () => {
+    expect(leadText(true, true)).toBe("Nearest show");
+    expect(leadText(false, true)).toBe("On tour");
+    expect(leadText(true, false)).toBe("On tour");
+  });
+
+  test("says where the list ends", () => {
+    expect(sourceText({ whole: false, jambase: false })).toContain("three");
+    expect(sourceText({ whole: true, jambase: true })).toContain("six months");
+    // Fewer than three: the whole tour, and nothing to explain.
+    expect(sourceText({ whole: true, jambase: false })).toBe("");
+  });
+
   const now = new Date("2026-12-18T12:00:00");
 
   test("gives the year only when the show is far off", () => {

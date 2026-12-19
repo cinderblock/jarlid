@@ -2,6 +2,7 @@
 // this, despite `native_sign_out` existing since the native client landed.
 
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { createSelect, type Option } from "./select";
 import { setTheme, themePref, type ThemePref } from "./theme";
@@ -47,6 +48,13 @@ const visualizerSubtitlesItem = $("set-visualizer-subtitles-item");
 const showsEnabled = $<HTMLInputElement>("set-shows");
 const showsDistanceItem = $("set-shows-distance-item");
 const showsDistance = $<HTMLInputElement>("set-shows-distance");
+const showsKeyItem = $("set-shows-key-item");
+const showsKeyForm = $<HTMLFormElement>("set-shows-key-form");
+const showsKey = $<HTMLInputElement>("set-shows-key");
+const showsKeySave = $<HTMLButtonElement>("set-shows-key-save");
+const showsKeyGet = $<HTMLButtonElement>("set-shows-key-get");
+const showsKeyRemove = $<HTMLButtonElement>("set-shows-key-remove");
+const showsKeyStatus = $("set-shows-key-status");
 const debugLogPath = $("set-debug-log-path");
 const debugLogShow = $<HTMLButtonElement>("set-debug-log-show");
 const autosyncSection = $("set-autosync-section");
@@ -209,15 +217,28 @@ let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const isOpen = () => !page.hidden;
 
-export function open() {
+/** `item` is the id of a setting to bring into view. */
+export function open(item?: string) {
   clearTimeout(closeTimer);
   page.classList.remove("closing");
   page.hidden = false;
   page.classList.add("opening");
   page.addEventListener("animationend", () => page.classList.remove("opening"), { once: true });
   void refreshAccount();
-  void refreshSettings();
+  const ready = refreshSettings();
   void refreshFlags();
+  void refreshShowsKey();
+  // Once the settings are in: they decide what is shown above it.
+  if (item) void ready.then(() => reveal($(item)));
+}
+
+/** Scroll a setting to the middle. Not `scrollIntoView`, which also scrolls the clipped panel around
+ *  the list, and takes the page's title off the top. */
+function reveal(item: HTMLElement) {
+  const body = page.querySelector<HTMLElement>(".page-body")!;
+  const at = item.getBoundingClientRect();
+  const within = body.getBoundingClientRect();
+  body.scrollTop += at.top + at.height / 2 - (within.top + within.height / 2);
 }
 
 /**
@@ -481,6 +502,7 @@ function render(s: Settings) {
   showsEnabled.checked = s.shows.enabled;
   showsDistance.checked = s.shows.distance;
   showsDistanceItem.hidden = !s.shows.enabled;
+  showsKeyItem.hidden = !s.shows.enabled;
   const autoSync = s.autoSync ?? NO_AUTOSYNC;
   autosyncEnabled.checked = autoSync.enabled;
   autosyncGpu.checked = autoSync.gpu;
@@ -683,9 +705,64 @@ debugLog.addEventListener("change", () => void persist());
 // The distance item goes with the switch, so the layout moves on the click.
 showsEnabled.addEventListener("change", () => {
   showsDistanceItem.hidden = !showsEnabled.checked;
+  showsKeyItem.hidden = !showsEnabled.checked;
   void persist();
 });
 showsDistance.addEventListener("change", () => void persist());
+
+/** As `shows::KeyStatus`. The key itself is never sent here. */
+interface ShowsKeyStatus {
+  saved: boolean;
+  used: number | null;
+  quota: number | null;
+  problem: string | null;
+}
+
+async function refreshShowsKey() {
+  let s: ShowsKeyStatus;
+  try {
+    s = await invoke<ShowsKeyStatus>("shows_key_status");
+  } catch (err) {
+    showsKeyStatus.textContent = String(err);
+    return;
+  }
+  showsKey.hidden = showsKeySave.hidden = showsKeyGet.hidden = s.saved;
+  showsKeyRemove.hidden = !s.saved;
+  const count = (n: number) => n.toLocaleString();
+  if (!s.saved) showsKeyStatus.textContent = "";
+  else if (s.problem) showsKeyStatus.textContent = `Your key is saved, but: ${s.problem}`;
+  else if (s.used === null || s.quota === null) showsKeyStatus.textContent = "Your key is saved.";
+  else
+    showsKeyStatus.textContent = `Your key is saved. ${count(s.used)} of ${count(s.quota)} lookups used this month.`;
+}
+
+showsKeyForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (showsKeySave.disabled || !showsKey.value.trim()) return;
+  showsKeySave.disabled = true;
+  showsKeyStatus.textContent = "Checking the key with JamBase…";
+  try {
+    await invoke("shows_set_key", { key: showsKey.value });
+    showsKey.value = "";
+    await refreshShowsKey();
+  } catch (err) {
+    showsKeyStatus.textContent = String(err);
+  }
+  showsKeySave.disabled = false;
+});
+showsKeyGet.addEventListener("click", () => {
+  openUrl("https://data.jambase.com/pricing").catch((err) => {
+    showsKeyStatus.textContent = `Couldn't open the browser: ${err}`;
+  });
+});
+showsKeyRemove.addEventListener("click", async () => {
+  try {
+    await invoke("shows_clear_key");
+    await refreshShowsKey();
+  } catch (err) {
+    showsKeyStatus.textContent = String(err);
+  }
+});
 
 // Applied at once, like the theme: the window behind this page shows the change.
 for (const input of [visualizerNoLyrics, visualizerBackground]) {

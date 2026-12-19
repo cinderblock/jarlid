@@ -50,6 +50,10 @@ serde_yaml = "0.9"
 base64 = "0.22"
 # The visualizer's spectrum (see src/visualizer.rs). Already in the tree through autosync.
 rustfft = "6"
+# The listener's own JamBase key, kept where the Pandora password is (see src/shows/key.rs).
+keyring = { version = "3", features = ["windows-native"] }
+# Comparing artist names across services (see src/shows/jambase.rs). In the tree through autosync.
+unicode-normalization = "0.1.26"
 
 # The LRCLIB publish token costs ~2^24 SHA-256 hashes. Unoptimised that is minutes
 # rather than seconds, which would make publishing unusable in a `tauri dev` build.
