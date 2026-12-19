@@ -80,6 +80,7 @@ their tour dates, ideally filtered to near me, or nearest to me.
   (`cargo test windows_says_where_we_are -- --ignored --nocapture`).
 - [x] Released in v1.32.0 (2026-12-18).
 - [x] Whole tour from JamBase written, with tests against its published API spec.
+- [x] Released in v1.33.0 (2026-12-18), at the user's word, before a try with a real key.
 - [ ] Tried with a real key. `JAMBASE_ARTIST="Iron Maiden" cargo test jambase_answers -- --ignored
   --nocapture` uses the saved one. Check the coordinates, names, and links it sends.
 
