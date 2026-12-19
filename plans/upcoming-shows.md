@@ -74,7 +74,7 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - [x] Rust: `crates/pandora/src/shows.rs`, `app/src-tauri/src/shows.rs`, `settings::Shows`.
 - [x] UI: `app/src/shows.ts` (line and panel), `shows-text.ts` (wording, distance), Settings
   section.
-- [x] Setup steps with links in Settings, shown until a key is saved. Not released yet.
+- [x] Setup steps with links in Settings, shown until a key is saved. Shipped in v1.33.1.
 - [x] Verified: Rust and `bun` tests, and 38 headless checks of the built page with a mocked
   bridge, at 1100x820, 1000x620, 1600x900, 1600x620, 720x900, and 720x560.
 - [x] README.
