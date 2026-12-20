@@ -130,11 +130,11 @@ anywhere in it.
 
   Not in speaker mode, where the audio never passes through Jarlid.
 - **Upcoming shows**: when the artist playing has live dates coming up, a line under their name
-  gives the next one. Click it for the dates, venues, and ticket links. It can also say how far
-  away each show is, and lead with the nearest; that is off until you ask for it, because it asks
-  Windows where you are. Your location stays on your computer. The list is Pandora's own, from
-  Ticketmaster and Songkick, and stops at an artist's next three shows, so the panel links to
-  every date on Songkick too. To find the closest date of a whole tour, save a
+  gives the next one. Click it for the dates, venues, and ticket links. The list is Pandora's own,
+  from Ticketmaster and Songkick, and stops at an artist's next three shows, so the panel also
+  links to a search for the artist on Songkick. It can say how far away each show is, and lead with
+  the nearest of those listed; that is off until you ask for it, because it asks Windows where you
+  are. Your location never leaves your computer. To find the closest date of a whole tour, save a
   [JamBase](https://data.jambase.com/pricing) API key of your own in Settings, where the steps are.
   JamBase has a 14-day trial that needs no card, and a free plan for personal use that shows up to
   six months ahead and needs a card on file. It can charge for calls past 1,000 a month, so Jarlid

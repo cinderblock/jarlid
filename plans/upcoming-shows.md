@@ -96,9 +96,11 @@ From the Gemini review, waiting for the user's word:
    and the key field until "Remove key" is pressed, and the panel hides its button to Settings.
    Recommended: show the steps and field again whenever there is a problem with the key, and keep
    the panel's button then.
-2. Smaller ones: a fade under a list that scrolls; a hint that the line can be clicked (a faint
+2. Smaller ones: a fade under a list that scrolls (at 720x560 even the third show's time and venue
+   are cut off with no sign of it); a hint that the line can be clicked (a faint
    pill or a chevron); errors on a line of their own in the panel; the key's status under its field;
    a narrower key section in wide windows.
+3. "On tour" isn't quite true of a one-off festival date. Gemini suggests "Live in Tacoma, WA · …".
 
 ## Things not to do
 

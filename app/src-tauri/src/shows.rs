@@ -403,8 +403,8 @@ fn locate() -> Result<Place, String> {
         .map_err(failed)?;
     if access != GeolocationAccessStatus::Allowed {
         return Err(
-            "Windows isn't letting Jarlid use your location. Allow it in Windows Settings, \
-             Privacy & security, Location."
+            "Windows isn't letting Jarlid use your location. Allow it in Windows Settings > \
+             Privacy & security > Location."
                 .into(),
         );
     }
