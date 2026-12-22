@@ -90,4 +90,4 @@ the next launch then does nothing.
 - [x] Headless render of all 32 at five points of a beat: no GPU errors, grid line lands
 - [x] Tests (168) and build pass; committed
 - [ ] See it with real music in the running app
-- [ ] Push and release, when the user says so
+- [x] Pushed and released as v1.33.2 (`252e6aa`; the user chose a patch)
