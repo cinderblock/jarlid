@@ -39,13 +39,15 @@ struct U {
   world0: vec4f,
   // [40..43] Active world motion: x = speed, y = intensity, z = hueOffset, w = passRole (0 single, +1 incoming, -1 outgoing)
   world1: vec4f,
-  // [44..47] x = centroid eased over ~2.5 s, y = level eased over ~1.2 s, zw = unused
+  // [44..47] x = centroid eased over ~2.5 s, y = level eased over ~1.2 s, z = how hard
+  // the last beat hit (0..1; 0 when nothing plays), w = unused
   slow: vec4f,
   // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res), w = unused
   view: vec4f,
   // [52..55] The song's beats, known ahead (visualizer-beat.ts): x = the way to the next beat
-  // (0 on a beat, rising to 1), y = beat clock (beats so far plus x), z = how hard the next beat
-  // hits (0..1), w = 1 once the song's beats are known, 0 before (then x, y, z are 0).
+  // (0 on a beat, rising to 1), y = the beat clock: a whole number on every beat, never jumping
+  // or running back, and free-running until the beats are known; z = how hard the next beat hits
+  // (0..1), w = 1 once the song's beats are known, 0 before (then x and z are 0).
   beat: vec4f,
   // [56..79] Launches timed to land on beats, one per slot: x = seconds since its pop (negative
   // on the way up, -1000 when idle), y = how long the way up is, z = a seed (0..1), w = strength:
@@ -132,6 +134,28 @@ fn fbm2(p_in: vec2f) -> f32 {
 // that beat hits. \`sharp\` holds it back until late (1 = linear). 0 until the song's beats are known.
 fn windup(sharp: f32) -> f32 {
   return u.beat.w * pow(u.beat.x, sharp) * (0.35 + 0.65 * u.beat.z);
+}
+
+// 1 as the beat clock passes a whole number, dying away before the next: a light that hits.
+fn beat_flash(sharp: f32) -> f32 {
+  return exp(-fract(u.beat.y) * sharp) * u.slow.z;
+}
+
+// The beat clock for things that turn a notch per beat: it rests, then swings round and lands
+// on the beat.
+fn beat_notch() -> f32 {
+  return floor(u.beat.y) + smoothstep(0.4, 1.0, fract(u.beat.y));
+}
+
+// 1 on the beats that are k's turn, of n taking turns; else 0.
+fn beat_turn(k: f32, n: f32) -> f32 {
+  return select(0.0, 1.0, abs(fmod1(floor(u.beat.y), n) - k) < 0.5);
+}
+
+// A line at each whole number of x, thinner the higher \`sharp\`. Of (place - beat clock), it
+// moves outward and is at a whole place on every beat; of (place + beat clock), inward.
+fn beat_line(x: f32, sharp: f32) -> f32 {
+  return exp(-abs(fract(x + 0.5) - 0.5) * sharp);
 }
 
 fn band_at(x: f32) -> f32 {
@@ -467,9 +491,10 @@ fn particle_vertex(vid: u32, iid: u32, res: vec2f, boost: f32) -> PartOut {
     sz = (0.005 + 0.012 * band_v + 0.006 * treb) * (0.5 + 0.8 * h3);
     depth_fade = smoothstep(-1.05, -0.5, y) * smoothstep(1.05, 0.3, y);
   } else {
-    let life = fract(h2 + bclock * (0.35 + 0.25 * h3));
+    // Four volleys taking turns, one leaving the centre on each beat.
+    let life = fract((u.beat.y + floor(h2 * 4.0)) * 0.25);
     let ang = h0 * TAU + sin(time * 0.3 + h1 * 6.0) * 0.4;
-    let r = (0.08 + life * 1.15) * (0.85 + 0.25 * bass);
+    let r = (0.08 + life * (0.7 + 0.75 * h3)) * (0.85 + 0.25 * bass);
     pos2 = vec2f(cos(ang), sin(ang)) * r;
     sz = (0.005 + 0.013 * (1.0 - life) + 0.009 * pulse) * (0.5 + 0.9 * band_v);
     depth_fade = smoothstep(0.0, 0.1, life) * smoothstep(1.0, 0.25, life);

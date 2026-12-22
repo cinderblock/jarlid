@@ -694,7 +694,7 @@ export class VisualizerView {
       // [40..43] world1 (role: 0 steady state, +1 incoming during crossfade)
       wb.speed, wb.intensity, wb.hueOffset, fading ? 1 : 0,
       // [44..47] slow
-      this.slowCentroid, this.slowLevel, 0, 0,
+      this.slowCentroid, this.slowLevel, beat.hit, 0,
       // [48..51] view
       w, h, sw / w, 0,
       // [52..55] beat

@@ -64,3 +64,30 @@ Page (`app/src`):
 - [x] Tests (Rust 149 + 52, frontend 151), build, clippy clean on the new code; committed
 - [x] Pushed and released as v1.31.0 (`823ce1d`)
 - [ ] Look at it in the running app (headless renders can't show timing; unit tests cover it)
+
+# Round two: every world moves on the beat (2026-12-21)
+
+The user asked for a beat-dependent element in almost every world, Neon Horizon's grid lines
+hitting on the beat, and no lines running backwards.
+
+- **Beat clock** (`BeatFeed.runClock`, `u.beat.y`): a whole number on every beat. It never jumps or
+  runs back; seeks, new songs, and beats becoming known are caught up by running up to half as
+  fast or slow again. Gaps over about 1.35 s are cut into steps so motion doesn't crawl. Without
+  known beats it free-runs at 1.8 a second.
+- Shader helpers: `beat_flash`, `beat_notch`, `beat_turn`, `beat_line`. `u.slow.z` is how hard the
+  last beat hit (0 when paused).
+- Neon Horizon: a ground line reaches the bottom of the picture on each beat. The bar that ran
+  toward the horizon is gone, and the sun's stripes run down, not up.
+- Infinity Mirror's highlight ran against its frames; now every fourth frame is bright and
+  carries its light with it.
+- Worlds that scroll by the beat clock ignore the scene's `speed`: the song sets the pace.
+
+Gotchas: mixing a free clock with the beat count while `known` eased in spun the radar through many
+turns. Killing headless Chrome by its launcher PID leaves its children holding the profile, and
+the next launch then does nothing.
+
+- [x] Beat clock + tests, 31 worlds changed (Fireworks already burst on beats), beat sparks too
+- [x] Headless render of all 32 at five points of a beat: no GPU errors, grid line lands
+- [x] Tests (168) and build pass; committed
+- [ ] See it with real music in the running app
+- [ ] Push and release, when the user says so

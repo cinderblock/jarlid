@@ -114,6 +114,57 @@ describe("BeatFeed", () => {
     }
   });
 
+  /** The clock's value each frame, the song starting at page time 0; `at` maps page time to the
+   *  song's place. */
+  function clocks(cues: Cue[], seconds: number, at = (t: number) => t) {
+    const feed = new BeatFeed();
+    const out: { t: number; clock: number }[] = [];
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      out.push({ t, clock: feed.step(block(cues, at(t)), 0, t, true).beat[1] });
+    }
+    return out;
+  }
+  const offWhole = (x: number) => Math.abs(x - Math.round(x));
+
+  test("the beat clock is at a whole number on every beat, one per beat", () => {
+    // 0.53 s apart, and first a stretch where the clock runs on its own.
+    const cues = Array.from({ length: 30 }, (_, k) => ({ at: 1.2 + k * 0.53, accent: 1 }));
+    const run = clocks(cues, 16);
+    const onBeat = cues.filter((c) => c.at > 4 && c.at < 16).map((c) => run.find((r) => r.t >= c.at)!.clock);
+    for (const c of onBeat) expect(offWhole(c)).toBeLessThan(0.05);
+    onBeat.slice(1).forEach((c, k) => expect(Math.round(c - onBeat[k])).toBe(1));
+  });
+
+  test("the beat clock never jumps or runs back, even over a seek", () => {
+    const cues = Array.from({ length: 80 }, (_, k) => ({ at: 1 + k * 0.5, accent: 1 }));
+    // Back 3.8 s at 8 s, then on by 10.3 s at 12 s.
+    const run = clocks(cues, 16, (t) => (t < 8 ? t : t < 12 ? t - 3.8 : t + 6.5));
+    run.slice(1).forEach((r, k) => {
+      const step = r.clock - run[k].clock;
+      expect(step).toBeGreaterThan(0);
+      expect(step).toBeLessThan(0.06);
+    });
+    // And it is back in phase soon after: the song is 6.5 s on, so beats fall on whole half seconds.
+    expect(offWhole(run.find((r) => r.t >= 15)!.clock)).toBeLessThan(0.05);
+  });
+
+  test("the beat clock keeps moving through a long gap, and still lands on the next beat", () => {
+    const cues = [...Array.from({ length: 9 }, (_, k) => ({ at: k * 0.5, accent: 1 })), { at: 8, accent: 1 }];
+    const run = clocks(cues, 8.1);
+    const at = (t: number) => run.find((r) => r.t >= t)!.clock;
+    expect(at(6) - at(5)).toBeGreaterThan(0.9);
+    expect(offWhole(at(8))).toBeLessThan(0.05);
+  });
+
+  test("a paused song hits nothing", () => {
+    const cues = Array.from({ length: 20 }, (_, k) => ({ at: 1 + k * 0.5, accent: 1 }));
+    const feed = new BeatFeed();
+    const hits: number[] = [];
+    for (let t = 0; t < 6; t += 1 / 60) hits.push(feed.step(block(cues, Math.min(t, 3.2)), 0, t, true).hit);
+    expect(hits[Math.floor(3 * 60)]).toBeGreaterThan(0.9);
+    expect(hits.at(-1)).toBe(0);
+  });
+
   test("without the song's beats, live hits launch", () => {
     let t = 0;
     const live = () => (t++ % 60 === 0 ? 0.9 : 0);

@@ -8,7 +8,6 @@ export const WORLDS_1: readonly string[] = [
   /* wgsl */ `
 fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let t = u.clocks.x * wp.speed;
-  let bz = u.clocks.y * wp.speed;
   let bass = u.audio.x;
   let mid = u.audio.y;
   let treb = u.audio.w;
@@ -38,7 +37,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
       let sy = (p.y - (sun_c.y - sun_r)) / (2.0 * sun_r);
       let slice_freq = 12.0 + floor(wp.variant * 6.0);
       let gap = smoothstep(0.08, 0.55, 1.0 - sy) * 0.42;
-      let stripe = smoothstep(gap, gap + 0.08, fract(sy * slice_freq - u.res_time.z * 0.25));
+      let stripe = smoothstep(gap, gap + 0.08, fract(sy * slice_freq + u.beat.y * 0.25));
       let sun_col = mix(
         pal(wp.palette, wp.hueOffset + 0.0) * vec3f(1.2, 0.55, 0.95),
         pal(wp.palette, wp.hueOffset + 0.22) * vec3f(1.25, 1.05, 0.55) + vec3f(0.28, 0.16, 0.02),
@@ -75,11 +74,13 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     let dy = max(hy - p.y, 0.003);
     let z = 0.52 / dy;
     let x = p.x * z;
-    let z_scroll = z + bz * 2.8;
+    // The ground comes one line nearer per beat: on each beat a line reaches the bottom of the
+    // picture (z = 0.6).
+    let row = (z - 0.6) * 0.55 + u.beat.y;
 
     let b_floor = band_at(clamp(abs(p.x) * 0.7, 0.0, 1.0));
     let gx = abs(fract(x * 0.65 - 0.5) - 0.5);
-    let gz = abs(fract(z_scroll * 0.55 - 0.5) - 0.5);
+    let gz = abs(fract(row - 0.5) - 0.5);
 
     let px_w = clamp(0.012 + 0.008 * z, 0.012, 0.22);
     let lx = smoothstep(px_w, 0.0, gx);
@@ -87,14 +88,11 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     let grid = max(lx, lz);
     let fog = exp(-z * 0.095);
 
-    let wave_z = fract(z * 0.14 - bz * 0.45);
-    let beat_bar = exp(-abs(wave_z - 0.5) * 18.0) * (0.35 + 1.1 * pulse + 0.5 * bass);
-
     let grid_col = pal(wp.palette, wp.hueOffset + 0.65 + z * 0.025 + b_floor * 0.2);
-    col += grid_col * (grid * (0.75 + 0.75 * b_floor + 0.65 * pulse) + beat_bar * 0.45) * fog;
+    col += grid_col * grid * (0.75 + 0.75 * b_floor + 0.45 * pulse + 0.6 * beat_flash(5.0)) * fog;
 
     let refl = exp(-abs(p.x) * (5.5 - 2.0 * bass)) * exp(-dy * 5.0) * (0.35 + 0.45 * mid + 0.35 * pulse);
-    col += pal(wp.palette, wp.hueOffset + 0.12) * refl * (0.5 + 0.5 * sin(z_scroll * 3.5));
+    col += pal(wp.palette, wp.hueOffset + 0.12) * refl * (0.5 + 0.5 * cos(row * TAU));
   }
 
   let hbeam = exp(-abs(p.y - hy) * 85.0) * (0.85 + 0.75 * bass + 0.85 * pulse);
@@ -110,7 +108,8 @@ fn tunnel_path(z: f32) -> vec2f {
 }
 
 fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
-  let bz = u.clocks.y * wp.speed * 3.2;
+  // One rib (they are 1 / 0.65 apart) flies past per beat.
+  let bz = u.beat.y / 0.65;
   let t = u.clocks.x * wp.speed;
   let bass = u.audio.x;
   let treb = u.audio.w;
@@ -147,9 +146,12 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 
     let d_wall = wall_r - r;
     let band_v = band_at(fract(abs(ang) / PI + q.z * 0.04));
-    let rib = exp(-abs(fract(q.z * 0.65) - 0.5) * 26.0);
+    // A rib passes the edge of the picture (about 1 ahead of the eye) on each beat; every
+    // fourth is a bright one.
+    let rib_z = (q.z - 1.0) * 0.65;
+    let rib = beat_line(rib_z, 26.0);
     let rail = exp(-abs(fract((ang + q.z * 0.12) / sec) - 0.5) * 24.0);
-    let beat_ring = exp(-abs(fract(q.z * 0.18 - u.clocks.y * 0.6) - 0.5) * 22.0) * (0.4 + 1.2 * pulse);
+    let beat_ring = beat_line(rib_z * 0.25, 44.0) * (0.6 + 1.2 * pulse);
 
     let near = exp(-max(d_wall, 0.0) * 7.5);
     let fog = exp(-dist * 0.11);
@@ -198,7 +200,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 
   for (var i = 0; i < 4; i++) {
     let fi = f32(i);
-    let layer_rot = t * (0.35 - 0.14 * fi) * select(-1.0, 1.0, (i & 1) == 0);
+    // Clockwork: each layer turns half a sector per beat, against its neighbours.
+    let layer_rot = beat_notch() * sec * 0.5 * select(-1.0, 1.0, (i & 1) == 0);
     let a2 = abs(fmod1(ang + PI + layer_rot, sec) - 0.5 * sec);
     let b_i = band_at(fi * 0.22 + a2 / sec * 0.25);
     let rad_i = (0.14 + fi * 0.17) * (1.0 + 0.18 * bass + 0.12 * pulse);
@@ -277,8 +280,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   col += (pal(wp.palette, wp.hueOffset + 0.1) + vec3f(0.25)) * base_ring;
 
   for (var k = 0; k < 3; k++) {
-    // Once the song's beats are known, each beat sends a wave out: this one k beats ago.
-    let phase = mix(fract(u.clocks.w * 0.35 + f32(k) / 3.0), (u.beat.x + f32(k)) / 3.0, u.beat.w);
+    // Each beat sends a wave out: this one k beats ago.
+    let phase = (fract(u.beat.y) + f32(k)) / 3.0;
     let sw_r = r0 + phase * 0.85;
     let sw = exp(-abs(r - sw_r) * 70.0) * (1.0 - phase) * (0.2 + 0.55 * pulse + 0.25 * treb);
     col += pal(wp.palette, wp.hueOffset + 0.3 + phase * 0.4) * sw;
@@ -326,6 +329,9 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let b_disk = band_at(clamp((dr - rs) * 1.4, 0.0, 1.0));
   let disk_env = smoothstep(rs * 0.95, rs * 1.25, dr) * exp(-max(dr - rs * 1.25, 0.0) * 3.1);
   let disk_i = disk_env * (0.45 + 1.15 * lane_noise) * (0.55 + 1.05 * b_disk + 0.55 * pulse) * doppler;
+  // A ring of matter falls in and reaches the hole on each beat.
+  let fall = fract(u.beat.y);
+  let infall = exp(-abs(dr - rs * 1.2 - (1.0 - fall) * 0.75) * 16.0) * fall * (0.8 + 1.8 * u.slow.z);
   let disk_col = pal(wp.palette, wp.hueOffset + (dr - rs) * 0.9 - doppler * 0.18 + lane_noise * 0.2);
 
   let bend_r = abs(r - rs * (1.16 + 0.22 * smoothstep(0.0, 0.6, abs(p.y))));
@@ -346,7 +352,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 
   let front_mask = smoothstep(0.06, -0.04, p.y);
   let disk_vis = max(front_mask, shadow);
-  col += disk_col * disk_i * disk_vis * 1.25;
+  col += disk_col * (disk_i * 1.25 + infall * doppler) * disk_vis;
 
   let photon = exp(-abs(r - rs * 1.03) * 110.0) * (1.1 + 0.95 * bass + 1.1 * pulse);
   col += (pal(wp.palette, wp.hueOffset + 0.05) + vec3f(0.55, 0.45, 0.35)) * photon;
@@ -368,13 +374,13 @@ fn spin_node(lp: vec3f, t: f32, ch: f32) -> vec3f {
 
 fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let t = u.clocks.x * wp.speed;
-  let bz = u.clocks.y * wp.speed;
   let bass = u.audio.x;
   let mid = u.audio.y;
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
 
-  let ro = vec3f(sin(t * 0.28) * 1.2, cos(t * 0.21) * 1.2, bz * 2.1);
+  // Half a cell (2.6) per beat.
+  let ro = vec3f(sin(t * 0.28) * 1.2, cos(t * 0.21) * 1.2, u.beat.y * 1.3);
   var rd = normalize(vec3f(p_in, 1.15));
   let r1 = rot2(rd.xy, sin(t * 0.19) * 0.35);
   rd.x = r1.x; rd.y = r1.y;
@@ -433,7 +439,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     }
     if (d_beams < 0.3) {
       let fog = exp(-dist * 0.095) * 0.13;
-      let packet = exp(-abs(fract(q.z * 0.45 - bz * 0.9 + hash31(cid)) - 0.5) * 16.0);
+      // Light runs down the beams toward the eye, one packet arriving per beat.
+      let packet = beat_line(q.z / cell + u.beat.y * 0.5, 16.0);
       let beam_glow = exp(-max(d_beams, 0.0) * 26.0) * (0.3 + 0.65 * mid + 0.85 * packet * (0.4 + treb));
       acc += pal_at(pl, wp.hueOffset + 0.5 + dist * 0.04) * beam_glow * fog;
     }
@@ -502,11 +509,14 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let rays = 0.48 + 0.52 * sin(ray_x + vnoise2(vec2f(ray_x * 0.5, t * 0.6 + fi)) * 5.0);
     let shimmer = pow(max(rays, 0.0), 1.6) * (0.65 + 0.75 * treb);
 
+    // The curtains flare in turn, one per beat.
+    let flare = 0.85 + 2.2 * beat_turn(fi, 5.0) * beat_flash(3.0);
+
     let c_bot = pal(wp.palette, wp.hueOffset + fnorm * 0.32 + p.x * 0.12);
     let c_top = pal(wp.palette, wp.hueOffset + fnorm * 0.32 + 0.38 + dy * 0.45);
     let c_cur = mix(c_bot, c_top, clamp(dy * 1.9, 0.0, 1.0));
 
-    col += c_cur * (vert * shimmer * (0.55 + 0.75 * b_cur + 0.35 * pulse) + bottom_rim * 0.55) * 0.52;
+    col += c_cur * (vert * shimmer * (0.55 + 0.75 * b_cur + 0.35 * pulse) + bottom_rim * 0.55) * 0.52 * flare;
   }
 
   return col;
@@ -562,11 +572,14 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let b_esc = band_at(fract(esc * 0.06));
   let edge_glow = select(0.0, smoothstep(5.0, 26.0, esc) * (0.4 + 0.85 * b_esc), esc > 0.0);
 
+  // Light flows out through the fractal's contours, a band per beat.
+  let flow = beat_line(esc * 0.12 + u.beat.y, 9.0) * (0.4 + 1.6 * u.slow.z);
+
   let c1 = pal(wp.palette, wp.hueOffset + trap_pt * 0.55 + esc * 0.045);
   let c2 = pal(wp.palette, wp.hueOffset + 0.42 + trap_ring * 1.1);
   let c3 = pal(wp.palette, wp.hueOffset + 0.78 + b_esc * 0.35);
 
-  let col = c1 * fil_ring * 0.8 + c2 * fil_cross * 0.65 + c3 * jewel * 0.65 + c1 * edge_glow * 0.5;
+  let col = c1 * fil_ring * 0.8 + c2 * fil_cross * 0.65 + c3 * jewel * 0.65 + c1 * edge_glow * (0.4 + 0.8 * flow);
   return col * smoothstep(1.65, 0.55, length(p_in));
 }
 `,
@@ -632,8 +645,10 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let b_arc = band_at(f32(i) * 0.22);
     let bolt1 = lightning_bolt(p, nodes[i], nodes[next_i], f32(i) + 1.0, amp, time);
     let bolt2 = lightning_bolt(p, nodes[i], nodes[opp_i], f32(i) + 9.3, amp * 0.85, time) * (0.45 + 0.9 * b_arc + 0.6 * pulse);
+    // Each beat strikes one of the arcs across the middle.
+    let strike = beat_turn(f32(i), 5.0) * beat_flash(4.0);
     let c_arc = pal(wp.palette, wp.hueOffset + f32(i) * 0.18 + treb * 0.2);
-    col += (c_arc * 1.1 + vec3f(0.45, 0.5, 0.65)) * (bolt1 * (0.65 + 0.75 * b_arc) + bolt2 * 0.6);
+    col += (c_arc * 1.1 + vec3f(0.45, 0.5, 0.65)) * (bolt1 * (0.65 + 0.75 * b_arc) + bolt2 * (0.6 + 1.5 * strike));
   }
 
   for (var i = 0; i < 5; i++) {
@@ -656,6 +671,11 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let mid = u.audio.y;
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
+
+  // A ring leaves the centre on each beat and lights the stars it passes.
+  let wave_f = fract(u.beat.y);
+  let wave_r = wave_f * 1.3;
+  let wave_lit = (1.0 - wave_f) * u.slow.z;
 
   // Each star's place, and its depth and band level, packed as half floats: two arrays of 16
   // words rather than 64 floats, which an integrated GPU would otherwise spill out of registers.
@@ -702,7 +722,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let adx = abs(dp.x);
     let ady = abs(dp.y);
     if (d < 0.35 || (min(adx, ady) < 0.04 && max(adx, ady) < 0.4)) {
-      let core = exp(-d * 65.0) * 1.35 + exp(-d * 18.0) * (0.4 + 0.75 * bv + 0.5 * pulse);
+      let core = exp(-d * 65.0) * 1.35 + exp(-d * 18.0) * (0.4 + 0.75 * bv + 0.5 * pulse + 1.6 * wave_lit * exp(-abs(length(pt) - wave_r) * 9.0));
       let spike = (exp(-adx * 160.0) * exp(-ady * 18.0) + exp(-ady * 160.0) * exp(-adx * 18.0)) * (0.3 + 0.7 * treb);
       let c_star = pal_at(pl, wp.hueOffset + fi * 0.07);
       col += (c_star + vec3f(0.4)) * (core + spike) * depth;
@@ -740,7 +760,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let r = length(p);
   let ring1 = exp(-abs(r - (0.48 + 0.06 * bass)) * 120.0) * (0.22 + 0.45 * mid);
   let ring2 = exp(-abs(r - (0.78 + 0.08 * pulse)) * 120.0) * (0.15 + 0.35 * treb);
-  col += pal(wp.palette, wp.hueOffset + 0.35) * (ring1 + ring2);
+  let ring3 = exp(-abs(r - wave_r) * 60.0) * 0.45 * wave_lit;
+  col += pal(wp.palette, wp.hueOffset + 0.35) * (ring1 + ring2 + ring3);
 
   return col;
 }
@@ -770,7 +791,8 @@ fn chrome_height(p_in: vec2f, t: f32, bass: f32, treb: f32, pulse: f32, variant:
   let h = fbm2_3(p + 2.5 * q + vec2f(t * 0.14, -t * 0.18));
 
   let rad = length(p_in);
-  let ripple = sin(rad * 16.0 - u.clocks.y * 5.0) * exp(-rad * 1.4) * (0.09 + 0.17 * bass + 0.15 * pulse);
+  // A ripple's crest leaves the centre on each beat.
+  let ripple = cos(rad * 16.0 - fract(u.beat.y) * TAU) * exp(-rad * 1.4) * (0.09 + 0.17 * bass + 0.15 * pulse);
   let cap = sin(dot(p_in, vec2f(12.0, -9.0)) + t * 2.5) * 0.025 * treb;
   return h + ripple + cap;
 }
@@ -820,7 +842,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   let n = max(wp.symmetry, 6.0);
   let sec = TAU / n;
-  let fa = abs(fmod1(ang + PI + t * 0.35, sec) - 0.5 * sec);
+  // The polygon turns half a sector per beat, landing on it.
+  let fa = abs(fmod1(ang + PI + beat_notch() * sec * 0.5, sec) - 0.5 * sec);
   let b = band_at(fa / (0.5 * sec));
 
   let poly_r = (0.28 + 0.16 * bass + 0.12 * pulse) / max(cos(fa), 0.6);

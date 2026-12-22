@@ -52,7 +52,8 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let mid_node = exp(-length(p - vec2f(rx, 0.0)) * 55.0) * (0.4 + 0.9 * treb) * smoothstep(0.04, 0.15, abs(ry1));
   col += base_c * rung_glow * (0.45 + 0.55 * rz) + (base_c + vec3f(0.4)) * mid_node;
 
-  let pulse_wave = exp(-abs(fract(x * 0.45 - u.clocks.y * 0.7) - 0.5) * 10.0) * (0.4 + 1.0 * pulse);
+  // Light runs along the strands, crossing the middle on each beat.
+  let pulse_wave = beat_line(x * 0.9 - u.beat.y, 8.0) * (0.9 + 1.4 * pulse);
   let s1 = (exp(-abs(y - y1) * (95.0 / d1_depth)) * 1.25 + exp(-abs(y - y1) * 20.0) * 0.35) * d1_depth;
   let s2 = (exp(-abs(y - y2) * (95.0 / d2_depth)) * 1.25 + exp(-abs(y - y2) * 20.0) * 0.35) * d2_depth;
   let c1 = pal(wp.palette, wp.hueOffset + 0.05 + x * 0.15);
@@ -83,10 +84,8 @@ fn glyph_mask(uv: vec2f, id: f32) -> f32 {
 
 // Each column is a band, bass in the middle and the highs out at both edges. The glyphs below a
 // column's level glow like a spectrum bar with its peak held on top, so the song's shape reads at
-// a glance, and the rain falls through it at a steady pace set by a clock.
+// a glance, and the rain falls through it one or two rows per beat.
 fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
-  let t = u.clocks.x * wp.speed;
-  let secs = u.res_time.z;
   let pulse = u.dynamics.z;
 
   let cols = 24.0 + floor(wp.variant * 8.0);
@@ -109,16 +108,16 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let fill = smoothstep(level_h + 0.5, level_h - 0.5, up) * (0.25 + 0.75 * clamp(up / max(level_h, 1.0), 0.0, 1.0));
   let peak = exp(-abs(up - pk * span) * 2.2) * step(0.04, pk);
 
-  // Rain: a steady fall per column, faster on a livelier clock but never jumping.
-  let speed = 1.4 + col_hash * 1.4;
-  let head = fmod1(t * speed + col_hash * 29.0, rows + 8.0) - 2.0;
+  // Rain: a steady fall, one or two rows per beat by column, level with a row on every beat.
+  let speed = select(1.0, 2.0, col_hash > 0.5);
+  let head = fmod1(u.beat.y * speed + floor(col_hash * 97.0), rows + 8.0) - 2.0;
   let trail = head - rid;
   let tail_len = 5.0 + 6.0 * b;
   let in_rain = select(0.0, exp(-trail / tail_len), trail >= 0.0 && trail < tail_len * 1.8);
   let lead = exp(-abs(trail) * 2.4);
 
-  // Glyphs change about once a second each, out of step with their neighbours.
-  let tick = floor(secs * (0.7 + 0.9 * col_hash) + hash21(vec2f(cid, rid)) * 7.0);
+  // Glyphs change on the beat, a quarter of them each time.
+  let tick = floor((floor(u.beat.y) + floor(hash21(vec2f(cid, rid)) * 4.0)) * 0.25);
   let gid = hash21(vec2f(cid + tick * 0.13, rid + col_hash * 19.0));
   let glyph = glyph_mask((cell_uv - 0.10) / 0.80, gid);
 
@@ -195,6 +194,10 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let sand_line = exp(-dist * 58.0) * (0.8 + 0.9 * b_r + 0.6 * pulse);
   let aura = exp(-dist * 14.0) * (0.22 + 0.4 * bass);
 
+  // Each beat sends a ring of light out over the sand.
+  let ring_f = fract(u.beat.y);
+  let ring_lit = exp(-abs(r - ring_f * 0.95) * 11.0) * (1.0 - ring_f) * u.slow.z;
+
   // Sand grains sit still on the plate and twinkle on their own phase.
   let cell = floor(p * 160.0);
   let grain = hash21(cell);
@@ -208,7 +211,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let c_main = pal(wp.palette, wp.hueOffset + r * 0.65 + v * 0.25);
   let c_hi = pal(wp.palette, wp.hueOffset + 0.45 + b_r * 0.4) + vec3f(0.35);
 
-  var col = (c_main * (sand_line + aura) + c_hi * sparkle) * plate_mask;
+  var col = (c_main * (sand_line * (1.0 + 1.8 * ring_lit) + aura) + c_hi * sparkle) * plate_mask;
   col += (pal(wp.palette, wp.hueOffset + 0.15) + vec3f(0.25)) * rim;
   return col;
 }
@@ -258,12 +261,14 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let membrane = exp(-edge * (26.0 - 6.0 * bass)) * (1.1 + 0.85 * b_cell + 0.85 * pulse);
   let mem_halo = exp(-edge * 7.5) * (0.25 + 0.45 * mid);
   let nucleus = exp(-d1 * (8.5 - 2.5 * b_cell)) * (0.35 + 1.15 * b_cell + 0.5 * pulse);
+  // Each beat lights a third of the cells, a different third each time.
+  let lit = step(0.67, hash21(best_id + fmod1(floor(u.beat.y), 512.0) * vec2f(3.7, 9.1))) * beat_flash(3.5);
   let ripple = exp(-abs(d1 - (0.28 + 0.15 * sin(t * 2.2 + cell_h * TAU))) * 28.0) * (0.25 + 0.6 * treb);
 
   let c_edge = pal(wp.palette, wp.hueOffset + cell_h * 0.45 + d1 * 0.35);
   let c_nuc = pal(wp.palette, wp.hueOffset + 0.52 + b_cell * 0.45);
 
-  var col = (c_edge + vec3f(0.22 * pulse)) * membrane + c_edge * mem_halo + c_nuc * (nucleus + ripple * 0.65);
+  var col = (c_edge + vec3f(0.22 * pulse)) * membrane + c_edge * mem_halo + c_nuc * (nucleus * (1.0 + 1.8 * lit) + ripple * 0.65) + c_edge * 0.3 * lit;
   return col * smoothstep(1.85, 0.8, length(p_in));
 }
 `,
@@ -280,7 +285,10 @@ fn meta_field(p: vec2f, t: f32, bass: f32, pulse: f32) -> vec2f {
     let ang2 = t * (0.42 + fi * 0.07) + fi * 2.3;
     let cx = cos(ang1) * (0.58 + 0.25 * sin(ang2)) * (0.85 + 0.25 * bass);
     let cy = sin(ang2) * (0.46 + 0.22 * cos(ang1));
-    let rad = 0.125 + 0.085 * b + 0.03 * pulse;
+    // The balls take turns to swell, each full on its beat.
+    let swell = beat_turn(fi, 8.0) * exp(-fract(u.beat.y) * 3.5)
+      + beat_turn(fmod1(fi + 7.0, 8.0), 8.0) * smoothstep(0.55, 1.0, fract(u.beat.y));
+    let rad = 0.125 + 0.085 * b + 0.03 * pulse + 0.07 * swell * u.slow.z;
     let d2 = dot(p - vec2f(cx, cy), p - vec2f(cx, cy)) + 0.004;
     let contrib = (rad * rad) / d2;
     sum += contrib;
@@ -359,7 +367,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     col += (pal(wp.palette, wp.hueOffset + fe * 0.3) + vec3f(0.5)) * ap;
   }
 
-  let sheet_y = sin(u.clocks.y * 0.6) * 0.58;
+  // The sheet is at the top, middle, or bottom of its sweep on each beat.
+  let sheet_y = cos(fmod1(u.beat.y, 4.0) * PI * 0.5) * 0.58;
   let sheet = exp(-abs(p.y - sheet_y) * 95.0) * (0.35 + 0.85 * treb + 0.7 * pulse + 0.3 * mid) * haze;
   col += (pal(wp.palette, wp.hueOffset + 0.72) + vec3f(0.3)) * sheet;
 
@@ -403,8 +412,12 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let bold_line = exp(-idx_lv * 100.0) * (1.1 + 0.85 * bass + 0.8 * pulse);
   let halo = exp(-idx_lv * 26.0) * (0.25 + 0.35 * treb);
 
+  // Each beat sends light up the slopes, from the valleys to the peaks.
+  let climb_f = fract(u.beat.y);
+  let climb = exp(-abs(h - 0.15 - climb_f * 1.2) * 11.0) * (1.0 - climb_f) * u.slow.z;
+
   let c_elev = pal(wp.palette, wp.hueOffset + h * 0.95);
-  var col = c_elev * (fine_line + bold_line * 1.15 + halo) + vec3f(0.28 * bold_line * pulse);
+  var col = c_elev * ((fine_line + bold_line * 1.15) * (1.0 + 1.6 * climb) + halo) + vec3f(0.28 * bold_line * pulse);
   col += c_elev * smoothstep(0.85, 1.35, h) * 0.22;
   return col * smoothstep(1.85, 0.9, length(p));
 }
@@ -476,7 +489,9 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let wx = clamp(p.x * 0.45 + 0.5, 0.0, 1.0);
   let wy = wave_at_f(wx) * (0.22 + 0.12 * bass);
   let h_trace = exp(-abs(p.y - wy) * 150.0) * smoothstep(1.15, 0.95, abs(p.x)) * (0.65 + 0.6 * treb);
-  col += pal(wp.palette, wp.hueOffset + 0.68) * h_trace;
+  // The trace is redrawn left to right once per beat, as if the beat triggered the sweep.
+  let swept = exp(-fract(u.beat.y - (p.x + 1.15) / 2.3) * 2.6);
+  col += pal(wp.palette, wp.hueOffset + 0.68) * h_trace * (0.35 + 1.5 * swept);
 
   let scan = 0.88 + 0.12 * sin(p.y * u.view.y * 0.75);
   return col * scan * smoothstep(1.65, 0.9, length(p));
@@ -507,9 +522,12 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let dr = max(r - moon_r, 0.0);
   let ray_reach = 0.22 + 0.48 * ray_noise * (0.55 + 1.05 * b_limb + 0.55 * pulse);
   let corona = exp(-dr / max(ray_reach, 0.08)) * (0.55 + 0.95 * ray_noise) * (0.65 + 0.75 * b_limb + 0.55 * pulse);
+  // Each beat throws a shell of light off the limb.
+  let shell_f = fract(u.beat.y);
+  let shell = exp(-abs(dr - shell_f * 0.8) * 24.0) * (1.0 - shell_f) * (0.35 + 0.9 * ray_noise) * u.slow.z;
   let eq_wing = exp(-abs(p.y) * 5.2) * exp(-dr * 2.1) * (0.35 + 0.65 * mid);
   let c_cor = pal(wp.palette, wp.hueOffset + dr * 0.85 + ray_noise * 0.25);
-  col += c_cor * (corona + eq_wing * 0.8);
+  col += c_cor * (corona + eq_wing * 0.8 + shell * 0.9);
 
   let prom_ang = fmod1(ang + PI + t * 0.12, TAU / 3.0) - PI / 3.0;
   let loop_r = moon_r + (0.04 + 0.14 * bass + 0.09 * pulse) * cos(clamp(prom_ang * 5.0, -PI * 0.5, PI * 0.5));
@@ -539,7 +557,6 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   /* wgsl */ `
 fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let t = u.clocks.x * wp.speed;
-  let bz = u.clocks.y * wp.speed;
   let bass = u.audio.x;
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
@@ -552,7 +569,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   var col = vec3f(0.0);
   let layers = 18;
-  let travel = fract(bz * 0.42);
+  // Each frame reaches the next one's place on the beat.
+  let travel = fract(u.beat.y);
   let pl = pal_of(wp.palette);
 
   for (var i = 0; i < layers; i++) {
@@ -569,9 +587,10 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
     let b_i = band_at(1.0 - depth);
     let fade = smoothstep(0.0, 0.12, depth) * smoothstep(1.05, 0.85, depth);
-    let chase = exp(-abs(fract(depth * 2.0 - u.clocks.w * 0.5) - 0.5) * 8.0) * (0.35 + 0.9 * pulse);
+    // Every fourth frame is a bright one, and stays so as it travels.
+    let chase = select(0.0, 1.0, fmod1(fi + floor(u.beat.y), 4.0) < 0.5) * (0.5 + 0.9 * pulse);
 
-    let line = exp(-d_poly * (115.0 - 35.0 * depth)) * (0.75 + 1.1 * b_i + 0.65 * chase);
+    let line = exp(-d_poly * (115.0 - 35.0 * depth)) * (0.3 + 0.7 * b_i + 1.6 * chase);
     let halo = exp(-d_poly * 22.0) * (0.14 + 0.28 * b_i);
     let c_i = pal_at(pl, wp.hueOffset + depth * 0.85 + u.clocks.z * 0.25);
     col += (c_i * (line + halo) + vec3f(0.25 * line * treb * chase)) * fade;

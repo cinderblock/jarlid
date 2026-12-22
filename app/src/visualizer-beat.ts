@@ -6,9 +6,11 @@
 //
 // - a pulse that peaks on the beat itself, as hard as the beat hits, rather than a detection-lag
 //   after it;
-// - a beat uniform: the way to the next beat (0..1), a beat clock, how hard the next one hits,
-//   and how far the beats are known (easing in over a moment, so a world switching from its own
-//   timing to the song's glides rather than jumps);
+// - a beat uniform: the way to the next beat (0..1), the beat clock, how hard the next one hits,
+//   and how far the beats are known (easing in over a moment). Worlds move by the beat clock: it is
+//   a whole number on every beat, so a grid line or ring drawn from it lands on the beat. It never
+//   jumps or runs backwards: a seek, a new song, or the beats becoming known only makes it run a
+//   little fast or slow until it is in phase;
 // - cue slots: launches timed so that whatever a world sends up (a firework's rocket) arrives
 //   on a beat. Each slot is (seconds since its pop, negative while on its way; how long the way
 //   is; a seed; its strength). Strength is the accent, 0..0.999, plus 1 when the song lifts there
@@ -36,6 +38,23 @@ const SAME_CUE_S = 0.06;
 const MIN_ACCENT = 0.3;
 /** The longest the sky stays empty while the song plays. */
 const IDLE_S = 1.2;
+/** The beat clock's pace without the song's beats, in beats per second: playing, and at rest. */
+const FREE_RATE = 1.8;
+const REST_RATE = 0.3;
+/** A gap between beats is cut into steps about this long, in seconds, so the clock keeps moving
+ *  through a long one: whole numbers still fall on every beat, with others between. */
+const LONG_STEP_S = 0.9;
+/** How fast the beat clock comes into phase, in seconds, and the most that may change its pace. */
+const PHASE_EASE_S = 0.25;
+const PHASE_MAX_PULL = 0.5;
+/** The song's place hasn't moved by [`MOVED_S`] for this long: it is paused. */
+const PAUSED_S = 0.25;
+const MOVED_S = 0.05;
+/** Further off than this, the next cue isn't there (`FAR_S` in visualizer.rs). */
+const NO_CUE_S = 100;
+/** The clock starts over here, to keep its fraction exact in the shader's 32-bit floats: hours
+ *  of music, and a multiple of every cycle a world counts in. */
+const CLOCK_WRAP = 61440;
 /** How fast a pulse dies away, in seconds (as Rust's live pulse does). */
 const PULSE_DECAY_S = 0.18;
 /** How long the switch to the song's own timing takes, once its beats are known, in seconds. */
@@ -54,8 +73,11 @@ interface Slot {
 export interface BeatFrame {
   /** 0..1, peaking on each beat. */
   pulse: number;
-  /** The beat uniform: way to the next beat (0..1), beat clock, next accent, known (0..1). */
+  /** The beat uniform: way to the next beat (0..1), the beat clock, next accent, known (0..1). */
   beat: [number, number, number, number];
+  /** How hard the last beat hit (0..1), for what lights up as the clock passes a whole number;
+   *  0 when nothing plays. */
+  hit: number;
   /** One flipping on each strong beat, -1 or 1. */
   sign: number;
 }
@@ -76,6 +98,9 @@ export class BeatFeed {
   /** How far the song's beats are known, eased. */
   private known = 0;
   private lastNow: number | null = null;
+  private clock = 0;
+  /** The song's place when it was last seen to move, and when that was. */
+  private seen = { count: -1, since: 0, at: -Infinity };
 
   /**
    * One frame: `block` is the frame's beat block, `livePulse` Rust's onset pulse, `now` page
@@ -91,13 +116,14 @@ export class BeatFeed {
     const count = block[4];
 
     let pulse = livePulse;
-    let beat: BeatFrame["beat"] = [0, 0, 0, 0];
+    let way = 0;
+    let accent = 0;
     if (known) {
       // The grid's pulse lands on the beat; the live one still shows hits between beats.
       const grid = Math.sqrt(lastAccent) * Math.exp(-since / PULSE_DECAY_S);
       pulse = Math.max(grid, livePulse * 0.6);
-      const way = count >= 0 ? count - Math.floor(count) : 0;
-      beat = [way, count, block[6], this.known];
+      way = count >= 0 ? wayToNext(block) : 0;
+      accent = block[6];
       // Flip on each beat that lands hard enough to notice.
       if (Math.floor(count) !== this.lastCount) {
         this.lastCount = Math.floor(count);
@@ -115,7 +141,36 @@ export class BeatFeed {
       }
       if (playing && now - this.lastLaunch > IDLE_S) this.launch(now + RISE_S, RISE_S, 0.3);
     }
-    return { pulse, beat, sign: this.sign };
+    const moving = this.runClock(block, now, dt, playing);
+    const hit = !moving ? 0 : known && count >= 0 ? 0.4 + 0.6 * lastAccent : 0.6;
+    return { pulse, beat: [way, this.clock, accent, this.known], hit, sign: this.sign };
+  }
+
+  /** Moves the beat clock on by `dt` seconds. Returns whether the song is moving. */
+  private runClock(block: ArrayLike<number>, now: number, dt: number, playing: boolean): boolean {
+    const known = block[0] > 0.5;
+    const since = block[1];
+    const count = Math.floor(block[4]);
+    if (count !== this.seen.count || Math.abs(since - this.seen.since) > MOVED_S) {
+      this.seen = { count, since, at: now };
+    }
+    const moving = known ? now - this.seen.at < PAUSED_S : playing;
+
+    // Between two beats, in phase with them; before the first and after the last, its own pace.
+    const gap = since + block[5];
+    if (known && moving && count >= 0 && gap > 0 && block[5] < NO_CUE_S) {
+      const steps = Math.max(1, Math.round(gap / LONG_STEP_S));
+      const run = (dt * steps) / gap;
+      const behind = wayToNext(block) * steps - (this.clock + run);
+      const miss = behind - Math.round(behind);
+      const pull = miss * (1 - Math.exp(-dt / PHASE_EASE_S));
+      const most = run * PHASE_MAX_PULL;
+      this.clock += run + Math.min(most, Math.max(-most, pull));
+    } else {
+      this.clock += dt * (moving ? FREE_RATE : REST_RATE);
+    }
+    this.clock %= CLOCK_WRAP;
+    return moving;
   }
 
   /** The cue slots for the shader, four floats each, written into `out` from `at`. */
@@ -161,6 +216,13 @@ export class BeatFeed {
     free.strength = strength;
     this.lastLaunch = pop - rise;
   }
+}
+
+/** How far it is from the last beat to the next, 0..1, by the times in `block`. (The count in it
+ *  is only as of when it was asked for.) */
+function wayToNext(block: ArrayLike<number>) {
+  const gap = block[1] + block[5];
+  return gap > 0 ? Math.min(1, block[1] / gap) : 0;
 }
 
 function fract(x: number) {

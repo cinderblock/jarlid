@@ -116,8 +116,8 @@ anywhere in it.
   zooming, turning, and rippling with the beat, the waveform drawn fresh into it, and each
   new song drifts into a new scene. The spectrum and waveform are taken from
   what the speaker is playing, in time with it. When a song starts, its beats are worked out
-  up front, so hits land on the beat, not late. Some scenes build toward each beat, like
-  fireworks launching early to burst on cue. The visualizer can run in three places:
+  up front, so hits land on the beat, not late. Every scene marks the beat: grid lines reach
+  you, rings leave the center, and fireworks burst. The visualizer can run in three places:
   - in the lyrics pane when a song has no lyrics (on by default);
   - behind the whole window, dimmed under the UI;
   - in a window of its own, for another screen: double-click or F11 for full screen. It can
