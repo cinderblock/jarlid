@@ -35,23 +35,6 @@ own artefact (such as an `autosync-v*` engine release). The installed app update
   run's `conclusion` and that the assets are attached.
 - Without "publish", the version is still never your call.
 
-This is not hypothetical. `8200fab` mixed a bump into an icon commit, leaving two files at
-1.4.0 and two at 1.3.3. Another session read that split, concluded the repo was "mid-bump to
-1.4.0", and wrote 1.4.0 into the Cargo files — but the icon change was a patch, so the
-version had to be walked back to 1.3.4 while an uncommitted 1.4.0 sat in the shared working
-tree. The inference felt obviously right and was wrong.
-
-## This tree is shared between concurrent sessions
-
-More than one agent may be working in this working tree at once, with uncommitted changes
-that are not yours.
-
-- Stage only your own hunks. Never `git checkout -- <file>`, `git restore`, or
-  `git reset --hard` to get a clean base.
-- Re-read `git log` before assuming a baseline; HEAD moves under you mid-task.
-- If your edit conflicts with uncommitted work in the same file, apply yours on top rather
-  than replacing the file.
-
 ## Layout notes that are easy to get wrong
 
 - **There is no `Cargo.toml` at the repo root.** `crates/` is its own cargo workspace
@@ -68,7 +51,6 @@ that are not yours.
 
 ## UI
 
-Every control on the Settings page is drawn by the app, not the platform. No native
-`<select>`, no UA-drawn radios or checkboxes, and **no `title=` tooltip attributes anywhere**
-— they are invisible on touch and hide information behind a hover. Put the information inline
-or use `attachTip` in `main.ts`.
+Every control on the Settings page is drawn by the app, not the platform: no native
+`<select>`, no UA-drawn radios or checkboxes. Never `title=`: put the information inline or
+use `attachTip` in `main.ts`.
