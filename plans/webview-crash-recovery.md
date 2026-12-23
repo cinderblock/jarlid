@@ -49,5 +49,18 @@ Code: `app/src-tauri/src/webview_recovery.rs`, and `open_main` in `lib.rs`.
   that way and the other app kept the focus. Windows lists the media session, with its song, after
   the rebuild
 - [x] Same copy, rebuild made to fail: the app restarted itself in 0.6 s with a working page
-- [ ] Not tested: with music playing, and pressing a media key or taskbar button after a rebuild
+- [x] Tested 2026-12-22 in a signed-in copy of v1.33.2 (the saved Pandora login, volume 0, speaker
+  discovery off), music playing, another window in use: browser process killed, window back in
+  0.1 s, the song kept going (3.8 s of song in 3.7 s), and the media session stayed Playing. After
+  the rebuild, play/pause through the media session (what a media key does) and through the
+  taskbar button (the `THBN_CLICKED` message the shell sends) each paused and resumed, the media
+  session following. The focus never moved. The taskbar button was not clicked with a mouse
 - [x] Shipped in v1.32.0 (2026-12-18), together with upcoming shows
+
+## Findings from the signed-in test
+
+- An unregistered test exe's media session reports an empty title and artist to other apps, even
+  though `set_metadata` returns `Ok` and before any crash. The installed app's session (registered
+  as `com.camer.pandora-desktop`) shows its song, so this is the test setup, not the app.
+- The test copy shares the real app's Pandora login (same credential store entry). Pandora allows
+  one stream per account, so test music claims it from the real app.
