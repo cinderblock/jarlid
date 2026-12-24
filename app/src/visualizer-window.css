@@ -100,6 +100,43 @@ body.still {
   }
 }
 
+/* The scene's name, in the corner: as a scene starts, and while the pointer moves. */
+#world {
+  position: fixed;
+  left: 18px;
+  bottom: 16px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+#world.show,
+#world:focus-visible,
+body:not(.still) #world {
+  opacity: 1;
+}
+#world-what {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+#world:hover #world-what {
+  color: #fff;
+  text-decoration: underline;
+}
+/* Faded out with the pointer at rest, it must not catch a click meant for the picture. */
+body.still #world:not(.show) {
+  pointer-events: none;
+}
+
 /* What a key just did ("Lyrics: words"), briefly. */
 #hint {
   position: fixed;

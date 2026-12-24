@@ -636,6 +636,11 @@ export class Scenes {
     return (this.pending ?? this.to).name;
   }
 
+  /** Number of the active (or incoming) visual world. */
+  get currentWorld(): number {
+    return (this.pending ?? this.to).world;
+  }
+
   /** Full transition state at time `t` (seconds): both worlds, eased blend factor, and mixed params. */
   frame(t: number): SceneFrame {
     this.at ??= t;

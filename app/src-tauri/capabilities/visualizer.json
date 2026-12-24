@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "visualizer",
-  "description": "Capability for the visualizer window: fullscreen, and the lyrics and settings events",
+  "description": "Capability for the visualizer window: fullscreen, the lyrics and settings events, and opening a scene's source on GitHub",
   "windows": ["visualizer"],
   "permissions": [
     "core:default",
@@ -9,6 +9,10 @@
     "core:window:allow-is-fullscreen",
     "core:event:allow-emit",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://github.com/cinderblock/jarlid/*" }]
+    }
   ]
 }

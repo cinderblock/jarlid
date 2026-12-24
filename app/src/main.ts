@@ -19,6 +19,7 @@ import { wordTimesFor } from "./edit-lines";
 import { RECENTS_ORDER_CHANGED, recentsOrder } from "./recents";
 import { COVER, FLOW_PERSPECTIVE, FLOW_STACK, flowPose, pointerFocus, poseTransform } from "./coverflow";
 import * as visualizer from "./visualizer";
+import { openWorldSource } from "./visualizer-source";
 import * as stationStats from "./station-stats";
 import * as findSong from "./find-song";
 import * as upcomingShows from "./shows";
@@ -273,8 +274,9 @@ function refreshVisualizer() {
 }
 
 // The footer's visualizer controls, beside the version badge: where it shows, a click per
-// place, and a new scene while one is on screen. Hidden while the music is on a speaker.
+// place, and while one is on screen, its name (a click opens its source) and a new scene. Hidden while the music is on a speaker.
 const vizPlaceBtn = $<HTMLButtonElement>("viz-place");
+const vizNameBtn = $<HTMLButtonElement>("viz-name");
 const vizSkipBtn = $<HTMLButtonElement>("viz-skip");
 const PLACE_LABEL: Record<visualizer.Placement, string> = {
   off: "Visualizer off",
@@ -294,6 +296,10 @@ function reflectVizFooter() {
   const place = visualizer.placementOf(visualizer.visualizerPrefs());
   vizPlaceBtn.textContent = PLACE_LABEL[place];
   vizSkipBtn.hidden = !visualizer.showing();
+  // In its own window, the name is shown there.
+  const world = visualizer.currentWorld();
+  vizNameBtn.hidden = world === null;
+  vizNameBtn.textContent = world?.name ?? "";
 }
 
 vizPlaceBtn.addEventListener("click", async () => {
@@ -311,10 +317,14 @@ vizPlaceBtn.addEventListener("click", async () => {
 });
 attachTip(vizPlaceBtn, () => PLACE_TIP[visualizer.nextPlacement(visualizer.placementOf(visualizer.visualizerPrefs()))]);
 vizSkipBtn.addEventListener("click", visualizer.skipScene);
-attachTip(vizSkipBtn, () => {
-  const name = visualizer.currentSceneName();
-  return name ? `${name} — click for next scene` : "A new scene now";
+attachTip(vizSkipBtn, () => "Click for a new scene now");
+vizNameBtn.addEventListener("click", () => {
+  const world = visualizer.currentWorld();
+  if (!world) return;
+  openWorldSource(world.id).catch((e) => showToast(`Couldn't open the source: ${e}`));
 });
+attachTip(vizNameBtn, () => "Click to see the code that draws it, on GitHub");
+visualizer.pane.onWorld = visualizer.behind.onWorld = reflectVizFooter;
 
 window.addEventListener(visualizer.VISUALIZER_PREF_CHANGED, refreshVisualizer);
 refreshVisualizer();

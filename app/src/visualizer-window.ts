@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { VisualizerView } from "./visualizer-render";
+import { openWorldSource } from "./visualizer-source";
 import { currentLine, lineText, wordAt, type SubLine } from "./subtitles";
 
 type Subtitles = "off" | "lines" | "words";
@@ -53,11 +54,33 @@ document.addEventListener("keydown", async (e) => {
   }
 });
 
-/** N here, or the main window's footer button: a new scene now. */
+/** N here, or the main window's footer button: a new scene now. Its name shows as it starts. */
 function skipScene() {
-  hint(view.skipScene());
+  view.skipScene();
 }
 void listen("visualizer://skip-scene", skipScene).catch((e) => console.error("could not listen for scene changes", e));
+
+// ---- the scene's name ----------------------------------------------------------------
+// In the corner as a scene starts, and whenever the pointer moves. A click opens its source.
+
+const worldBtn = $("world") as HTMLButtonElement;
+let nameTimer: ReturnType<typeof setTimeout> | null = null;
+view.onWorld = () => {
+  $("world-name").textContent = view.currentSceneName;
+  worldBtn.classList.add("show");
+  if (nameTimer !== null) clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => worldBtn.classList.remove("show"), 5000);
+};
+worldBtn.addEventListener("click", () => {
+  // Not left focused, or Space and Enter would open it again.
+  worldBtn.blur();
+  openWorldSource(view.currentWorld).catch((e) => {
+    console.error("could not open the scene's source", e);
+    hint(`Couldn't open the source: ${e}`);
+  });
+});
+// Two quick clicks on it are not a request for full screen.
+worldBtn.addEventListener("dblclick", (e) => e.stopPropagation());
 
 // The pointer hides once it rests, so it doesn't sit on the picture.
 let stillTimer: ReturnType<typeof setTimeout> | null = null;

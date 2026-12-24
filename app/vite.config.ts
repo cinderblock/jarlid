@@ -1,10 +1,18 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
+import { WORLD_FILES, findWorlds } from "./src/visualizer-source";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
+  // Where each visualizer world is in the source, for the link on its name.
+  define: {
+    __WORLD_SOURCES__: JSON.stringify(
+      findWorlds(WORLD_FILES.map(file => ({ file, text: readFileSync(`src/${file}`, "utf8") })))
+    ),
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

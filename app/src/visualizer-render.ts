@@ -378,6 +378,10 @@ export class VisualizerView {
     }
   }
 
+  /** Called when a different world starts to show. */
+  onWorld: (() => void) | null = null;
+  private worldSeen = -1;
+
   /** Whether this view is on screen (or fading in). */
   get isShown() {
     return this.shown;
@@ -386,6 +390,11 @@ export class VisualizerView {
   /** Name of the active (or incoming) visual world. */
   get currentSceneName(): string {
     return this.scenes.currentName;
+  }
+
+  /** Number of the active (or incoming) visual world. */
+  get currentWorld(): number {
+    return this.scenes.currentWorld;
   }
 
   /** A new scene now rather than at the next song. Returns its name. */
@@ -679,6 +688,10 @@ export class VisualizerView {
     const fading = sf.blend < 0.999 && (wa.world !== wb.world || wa.palette !== wb.palette);
 
     this.renderScale.setWorld(wb.world);
+    if (wb.world !== this.worldSeen) {
+      this.worldSeen = wb.world;
+      this.onWorld?.();
+    }
     const scale = this.renderScale.scale;
     const sw = scale < 1 ? Math.max(1, Math.round(w * scale)) : w;
     const sh = scale < 1 ? Math.max(1, Math.round(h * scale)) : h;

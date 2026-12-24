@@ -676,6 +676,7 @@ body:not(.remote) #topbar:has(#mode-wrap:not([hidden])) #station {
 #foot-viz button:disabled {
   cursor: progress;
 }
+#viz-name::before,
 #viz-skip::before {
   content: "· ";
 }

@@ -101,3 +101,19 @@ the next launch then does nothing.
 - [x] Tests (168) and build pass; committed
 - [ ] See it with real music in the running app
 - [x] Pushed and released as v1.33.2 (`252e6aa`; the user chose a patch)
+
+# Round three: steady beats, seams, and names (2026-12-23)
+
+The user's reports: hard walls of colour, Ocean Waves far too fast, and BPM that should hold still because songs keep one tempo. Also asked for: the scene's name on screen, linking to its source.
+
+- **The song's tempo was read from its last 20 seconds.** `TempoTracker::push` analysed once per call, and `timeline::analyse` pushes the whole song in one call. On 40 of 64 cached songs that was more than 4% from the tempo of the whole song. `push` now splits what it is given.
+- **Beats are tracked stiffly**: the period is fitted to the whole song, `TIGHTNESS` is 1000 (was 100), and beats are evened over 8 neighbours either side. Typical change in speed from beat to beat: 5% before, 0.1% now. Drift from 116 to 124 BPM is still followed (test).
+- Tried and dropped for the live BPM readout: needing 25% more confidence to change tempo (kept wrong readings from sparse intros on about 10 of 64 songs), and voting by confidence cubed (no steadier). The footer can still change its mind early in a song.
+- **Colour walls** came from `band_at(fract(x))` (treble straight to bass), palettes that didn't close, and a hue clock wrapping at 1. Use `band_fold`, `band_round`, and `wave_ring`; never `fract` into a band or the waveform.
+- **Ocean Waves** multiplied the clock by a rate that changed with depth, so it got faster the longer the app was open. Never multiply a clock by something that changes over time.
+- Hyper-Tunnel: steady roll, walls widest on the beat, flashes rise over about 30 ms (`u.view.w`).
+- The name links to the running release's tag, or to master in a dev build.
+
+- [x] Tests (Rust 54 + 168, frontend 175) and build pass; all 32 worlds compile and render headless; label and link checked in the built pages with Tauri mocked
+- [ ] See it with real music in the running app
+- [ ] Release (minor), when the user says so
