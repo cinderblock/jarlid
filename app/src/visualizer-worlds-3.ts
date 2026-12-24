@@ -9,16 +9,22 @@ export const WORLDS_3: readonly string[] = [
   // 22: Ocean Waves
   /* wgsl */ `
 fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
-  let t = u.clocks.x * wp.speed;
   let bass = u.audio.x;
-  let mid = u.audio.y;
   let treb = u.audio.w;
   let pulse = u.dynamics.z;
 
   var col = vec3f(0.0);
 
-  let moon_c = vec2f(0.35 * sin(t * 0.14), 0.52);
-  let moon_r = 0.17 + 0.015 * pulse;
+  // The sea keeps its own slow time, whatever the music does: an angle that goes round once per
+  // turn of the steady clock, so a whole multiple of it never jumps. Never multiply it by
+  // something that changes, such as a row's depth: the clock's whole count times that change is
+  // added to the speed, which made the waves race faster the longer the app had been open.
+  let sea = u.slow.w * TAU / 240.0;
+  let swell_a = sea * round(20.0 * wp.speed);
+  let swell_b = sea * round(29.0 * wp.speed);
+
+  let moon_c = vec2f(0.35 * sin(sea * 6.0), 0.52);
+  let moon_r = 0.175;
   let dm = length(p - moon_c);
   let moon_halo = exp(-max(dm - moon_r, 0.0) * 8.0) * (0.45 + 0.35 * bass + 0.3 * pulse);
   col += pal(wp.palette, wp.hueOffset + 0.15) * moon_halo;
@@ -29,10 +35,11 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   }
 
   let rows = 22;
-  // The rows roll in, one every two beats, and light rolls in over them to break on each beat.
-  let roll = u.beat.y * 0.5;
+  // The rows roll in, one every four beats, and light rolls in over them to break on every
+  // fourth beat.
+  let roll = u.beat.y * 0.25;
   let scroll = fract(roll);
-  let surf_f = fract(u.beat.y);
+  let surf_f = fract(roll);
   let pl = pal_of(wp.palette);
 
   for (var i = 0; i < rows; i++) {
@@ -50,9 +57,9 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let b_wave = band_fold(b_x);
     let w_id = fi - floor(roll);
     let swell =
-      sin(p.x * (3.2 + depth * 3.5) + t * (1.2 + depth * 0.8) + w_id * 1.3) * (0.045 + 0.045 * bass) +
-      cos(p.x * (7.5 + depth * 5.0) - t * 1.9 + w_id * 2.1) * (0.02 + 0.025 * mid);
-    let crest_h = (swell + b_wave * (0.14 + 0.08 * pulse) * wp.intensity) * (0.35 + 0.75 * persp);
+      sin(p.x * (3.2 + depth * 3.5) + swell_a + w_id * 1.3) * (0.05 + 0.04 * u.slow.y) +
+      cos(p.x * (7.5 + depth * 5.0) - swell_b + w_id * 2.1) * (0.022 + 0.02 * u.slow.y);
+    let crest_h = (swell + b_wave * 0.17 * wp.intensity) * (0.35 + 0.75 * persp);
     let wave_y = base_y + crest_h;
 
     let below = smoothstep(wave_y + 0.004, wave_y - 0.012, p.y);
