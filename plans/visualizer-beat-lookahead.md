@@ -116,4 +116,4 @@ The user's reports: hard walls of colour, Ocean Waves far too fast, and BPM that
 
 - [x] Tests (Rust 54 + 168, frontend 175) and build pass; all 32 worlds compile and render headless; label and link checked in the built pages with Tauri mocked
 - [ ] See it with real music in the running app
-- [ ] Release (minor), when the user says so
+- [x] Release as v1.33.4: the user chose a patch, and chose not to wait for the Gemini review of the new wording (out of quota until about 2026-12-26)
