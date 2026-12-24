@@ -4,6 +4,7 @@
 // pipelines stay small and fast.
 
 import { CUE_SLOTS } from "./visualizer-beat";
+import { NOTE_SLOTS } from "./visualizer-notes";
 import { WORLDS_1 } from "./visualizer-worlds-1";
 import { WORLDS_2 } from "./visualizer-worlds-2";
 import { WORLDS_3 } from "./visualizer-worlds-3";
@@ -54,6 +55,9 @@ struct U {
   // on the way up, -1000 when idle), y = how long the way up is, z = a seed (0..1), w = strength:
   // the accent (0..1), plus 1 where the song lifts (a drop, a chorus coming in).
   cues: array<vec4f, ${CUE_SLOTS}>,
+  // [80..463] The notes heard over Radar Sweep's last turn (visualizer-notes.ts): xy = where,
+  // z = seconds since it was struck, w = strength (0..1; 0 for an empty slot).
+  notes: array<vec4f, ${NOTE_SLOTS}>,
 };
 
 struct WorldParams {

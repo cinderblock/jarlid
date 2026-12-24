@@ -85,6 +85,12 @@ hitting on the beat, and no lines running backwards.
 - Radar Sweep's arm no longer follows the beat clock (2026-12-23): the user saw its speed change
   and said it shouldn't. It turns once every 4 s on a steady clock (`u.slow.w`); only its glow
   follows the music.
+- Radar Sweep's targets are the song's notes (2026-12-23, the user's idea: "polar wrapped sheet
+  music of dots"). `NoteFeed` (`visualizer-notes.ts`) finds bands that jump above their recent
+  level; the arm writes a dot for each as it is heard: angle is time, distance is pitch, one turn
+  is the last 4 s. The rings are two five-line staves. On four real songs: 60 to 80 dots a turn
+  when busy, about 13 on an ambient track. Pitch is by band (about 1.7 semitones), so drums write
+  dots too. The arm's trail had been drawn ahead of it; it's behind now.
 
 Gotchas: mixing a free clock with the beat count while `known` eased in spun the radar through many
 turns. Killing headless Chrome by its launcher PID leaves its children holding the profile, and

@@ -22,6 +22,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BEAT_LEN, BeatFeed, CUE_SLOTS } from "./visualizer-beat";
+import { NOTE_SLOTS, NoteFeed } from "./visualizer-notes";
 import { RenderScale } from "./visualizer-scale";
 import { Scenes, type Scene } from "./visualizer-scenes";
 import { BANDS, BASE_SHADER, PARTICLE_COUNT, WAVE, worldShader } from "./visualizer-shaders";
@@ -254,7 +255,8 @@ export type Backdrop = "pane" | "behind" | "screen";
 /** The uniform block: 14 vec4f slots and the cue slots = 80 floats (320 bytes). See `struct U`
  *  in visualizer-shaders.ts. */
 const U_CUES = 56;
-const U_FLOATS = U_CUES + 4 * CUE_SLOTS;
+const U_NOTES = U_CUES + 4 * CUE_SLOTS;
+const U_FLOATS = U_NOTES + 4 * NOTE_SLOTS;
 
 interface Target {
   c: Core;
@@ -309,6 +311,7 @@ export class VisualizerView {
   /** The song this view's scene belongs to (`songSerial`). */
   private songSeen = songSerial;
   private readonly beats = new BeatFeed();
+  private readonly notes = new NoteFeed();
   private readonly renderScale = new RenderScale();
   private themeCheckedAt = -Infinity;
   private lightTheme = false;
@@ -703,6 +706,8 @@ export class VisualizerView {
       ...beat.beat,
     ]);
     this.beats.writeSlots(this.u, U_CUES, time);
+    this.notes.step(latest, time);
+    this.notes.writeSlots(this.u, U_NOTES, time);
 
     const { device } = t.c;
     device.queue.writeBuffer(t.uniforms, 0, this.u);

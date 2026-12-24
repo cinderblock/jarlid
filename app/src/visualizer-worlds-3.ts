@@ -3,6 +3,7 @@
 // 27 Radar Sweep, 28 3D Torus, 29 City Skyline, 30 Warp Speed, 31 Sacred Tiling.
 
 import { CUE_SLOTS } from "./visualizer-beat";
+import { NOTE_SLOTS, SWEEP_S } from "./visualizer-notes";
 
 export const WORLDS_3: readonly string[] = [
   // 22: Ocean Waves
@@ -290,28 +291,31 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   /* wgsl */ `
 fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let bass = u.audio.x;
-  let treb = u.audio.w;
   let pulse = u.dynamics.z;
 
   let r = length(p);
   let ang = atan2(p.y, p.x);
-  // One turn every 4 s, whatever the music does: a radar's arm keeps its speed. The song shows
+  // One turn every ${SWEEP_S} s, whatever the music does: a radar's arm keeps its speed. The song shows
   // in how brightly it glows.
-  let sweep_ang = PI * 0.5 - fract(u.slow.w / 4.0) * TAU;
-  let delta = fmod1(sweep_ang - ang + TAU * 4.0, TAU);
+  let sweep_ang = PI * 0.5 - fract(u.slow.w / ${SWEEP_S}.0) * TAU;
+  // How far behind the arm this is: it turns clockwise, so its trail is anticlockwise of it.
+  let delta = fmod1(ang - sweep_ang + TAU * 4.0, TAU);
 
   let c_hud = pal(wp.palette, wp.hueOffset + 0.15);
-  let c_hi = pal(wp.palette, wp.hueOffset + 0.55) + vec3f(0.35);
   var col = vec3f(0.0);
 
   let max_r = 0.86;
   let in_disc = smoothstep(max_r + 0.015, max_r - 0.01, r);
 
   let sweep_trail = exp(-delta * 1.65) * in_disc * (0.38 + 0.35 * bass + 0.25 * pulse);
-  let arm = exp(-delta * 75.0) * in_disc * (1.35 + 0.8 * pulse);
+  let arm = exp(-min(delta, (TAU - delta) * 3.0) * 75.0) * in_disc * (1.35 + 0.8 * pulse);
   col += c_hud * (sweep_trail * 0.55 + arm) + vec3f(0.35 * arm);
 
-  let rings = exp(-abs(fract(r * 4.65) - 0.5) * 140.0) * in_disc * 0.35;
+  // Two staves of five lines, bass inside and treble outside, wrapped round the disc.
+  let staff_d = min(
+    abs(r - 0.22 - 0.04 * clamp(round((r - 0.22) / 0.04), 0.0, 4.0)),
+    abs(r - 0.54 - 0.04 * clamp(round((r - 0.54) / 0.04), 0.0, 4.0)));
+  let rings = exp(-staff_d * 420.0) * 0.32;
   let outer_ring = exp(-abs(r - max_r) * 140.0) * (0.8 + 0.5 * pulse);
   let cross_l = (exp(-abs(p.x) * 190.0) + exp(-abs(p.y) * 190.0)) * in_disc * 0.2;
   let deg_ticks = exp(-abs(r - (max_r - 0.03)) * 55.0) * exp(-abs(fract(ang / TAU * 36.0) - 0.5) * 35.0) * 0.45;
@@ -322,17 +326,21 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let spec_bar = smoothstep(max_r + 0.01, max_r + 0.025, r) * smoothstep(r_spec + 0.008, r_spec - 0.008, r);
   col += pal(wp.palette, wp.hueOffset + 0.35 + b_ang * 0.4) * spec_bar * (0.65 + 0.85 * b_ang);
 
-  for (var i = 0; i < 14; i++) {
-    let fi = f32(i);
-    let h_a = hash11(fi * 3.17 + 0.9) * TAU - PI;
-    let h_r = 0.16 + hash11(fi * 7.43 + 2.3) * (max_r - 0.24);
-    let b_t = band_at(fi / 13.0);
-    let b_pos = vec2f(cos(h_a), sin(h_a)) * h_r;
-    let d_blip = length(p - b_pos);
-    let b_delta = fmod1(sweep_ang - h_a + TAU * 4.0, TAU);
-    let ping = exp(-b_delta * 0.85) * (0.45 + 1.15 * b_t);
-    let dot_g = exp(-d_blip * 55.0) * 1.4 + exp(-abs(d_blip - (0.035 + 0.04 * (1.0 - exp(-b_delta * 2.0)))) * 95.0) * 0.55;
-    col += c_hi * dot_g * ping * (0.65 + 0.5 * treb);
+  // The notes the arm has written on this turn: each flares as it is struck, then fades, and is
+  // gone as the arm comes back to it.
+  for (var i = 0; i < ${NOTE_SLOTS}; i++) {
+    let n = u.notes[i];
+    if (n.w <= 0.0) { continue; }
+    let d = length(p - n.xy);
+    // Nothing to see further off than this.
+    if (d > 0.12) { continue; }
+    let struck = exp(-n.z * 5.0);
+    let size = 0.009 + 0.006 * n.w + 0.005 * struck;
+    let dot_g = smoothstep(size + 0.003, size - 0.003, d) + exp(-d * 60.0) * (0.35 + 0.9 * struck);
+    let ping = exp(-abs(d - 0.1 * (1.0 - struck)) * 110.0) * struck * 0.6;
+    let fade = exp(-n.z * 0.3) * smoothstep(${SWEEP_S}.0, ${SWEEP_S}.0 - 0.7, n.z) * smoothstep(0.12, 0.08, d);
+    let c_note = pal(wp.palette, wp.hueOffset + 0.4 + length(n.xy) * 0.5) + vec3f(0.3);
+    col += c_note * (dot_g + ping) * fade * (0.5 + 0.7 * n.w);
   }
 
   return col;
