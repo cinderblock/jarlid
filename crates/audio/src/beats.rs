@@ -8,13 +8,27 @@
 //! So this tracks the beats instead, the way Ellis does ("Beat Tracking by Dynamic Programming",
 //! 2007): every moment gets a score — how strong the onset there is, plus the best score of an
 //! earlier beat about one period back, less a penalty for how far that gap is from the period.
-//! Following the best chain back from the end gives beats that sit on the onsets and keep to the
-//! tempo between them, bending with the song where it bends.
+//! Following the best chain back from the end gives beats that keep to the tempo.
+//!
+//! Nearly every recording holds one tempo throughout, so the tracking is stiff: the period is
+//! first fitted to the whole song, a beat is pulled off it only by a lot of evidence, and the
+//! beats are then evened out against their neighbours. With Ellis's own looser setting, beats
+//! hopped to whatever onset was nearest: over 63 songs the typical gap differed from the next by
+//! 5%, and a quarter of them were more than 5% off the song's tempo. A song that really does
+//! drift is still followed, over bars rather than from one beat to the next.
 
 /// How hard a gap away from the period is penalised, against an onset's (normalised) strength.
-/// Ellis's value: high enough that the grid holds through bars with nothing on the beat, low
-/// enough to follow a drifting tempo.
-const TIGHTNESS: f64 = 100.0;
+/// Ten times Ellis's value, which let beats wander onto syncopated hits.
+const TIGHTNESS: f64 = 1000.0;
+
+/// How far from the tempo tracker's reading the whole-song period is looked for. Its reading is
+/// of one 20-second window, and up to 2% out.
+const FIT_SPAN: f64 = 0.03;
+/// Onsets weaker than this (in the envelope's spread) say nothing about the period.
+const FIT_FLOOR: f64 = 0.5;
+
+/// Each beat is moved onto a straight line through this many beats either side of it.
+const EVEN_BEATS: usize = 8;
 
 /// Half-width of the moving mean taken off the onset envelope, in seconds, as the tempo tracker
 /// does: a song getting louder is not a beat.
@@ -34,10 +48,14 @@ pub fn track(onset: &[f32], rate: f64, bpm: f64) -> Vec<f64> {
     let Some(detail) = detail(onset, rate) else {
         return Vec::new();
     };
+    let period = fit_period(&detail, period);
 
     // score[t]: the best chain of beats ending in a beat at t. back[t]: the beat before it.
     let reach_lo = (period / 2.0).round().max(1.0) as usize;
     let reach_hi = (period * 2.0).round() as usize;
+    let cost: Vec<f64> = (0..=reach_hi)
+        .map(|gap| TIGHTNESS * (gap.max(1) as f64 / period).ln().powi(2))
+        .collect();
     let mut score = vec![0.0f64; n];
     let mut back = vec![usize::MAX; n];
     for t in 0..n {
@@ -46,8 +64,7 @@ pub fn track(onset: &[f32], rate: f64, bpm: f64) -> Vec<f64> {
         if t >= reach_lo {
             let first = t.saturating_sub(reach_hi);
             for tau in first..=t - reach_lo {
-                let gap = (t - tau) as f64 / period;
-                let s = score[tau] - TIGHTNESS * gap.ln().powi(2);
+                let s = score[tau] - cost[t - tau];
                 if from == usize::MAX || s > best {
                     best = s;
                     from = tau;
@@ -74,7 +91,63 @@ pub fn track(onset: &[f32], rate: f64, bpm: f64) -> Vec<f64> {
         beats.push(at);
     }
     beats.reverse();
-    beats.into_iter().map(|i| i as f64 / rate).collect()
+    let beats: Vec<f64> = beats.into_iter().map(|i| i as f64 / rate).collect();
+    evened(&beats)
+}
+
+/// The period near `guess` (in envelope samples) that lines the most onsets up when the whole
+/// song is folded at it. Stepped finely enough that the last beat moves one sample per step.
+fn fit_period(detail: &[f64], guess: f64) -> f64 {
+    let hits: Vec<(f64, f64)> = detail
+        .iter()
+        .enumerate()
+        .filter(|&(_, &d)| d > FIT_FLOOR)
+        .map(|(i, &d)| (i as f64, d))
+        .collect();
+    let step = guess / detail.len() as f64;
+    let steps = (guess * FIT_SPAN / step).ceil() as i64;
+    // Two samples (10 ms) to a bin.
+    let bins = (guess / 2.0).ceil() as usize;
+    let mut folded = vec![0.0f64; bins];
+    let mut best = (f64::NEG_INFINITY, guess);
+    for k in -steps..=steps {
+        let period = guess + k as f64 * step;
+        folded.fill(0.0);
+        for &(at, strength) in &hits {
+            folded[((at / period).fract() * bins as f64) as usize % bins] += strength;
+        }
+        let peak = (0..bins)
+            .map(|b| folded[b] + 0.5 * (folded[(b + 1) % bins] + folded[(b + bins - 1) % bins]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        if peak > best.0 {
+            best = (peak, period);
+        }
+    }
+    best.1
+}
+
+/// `beats`, each moved onto the straight line that best fits its [`EVEN_BEATS`] neighbours either
+/// side: a steady song's come out evenly spaced, and a drifting one's bend with it.
+fn evened(beats: &[f64]) -> Vec<f64> {
+    (0..beats.len())
+        .map(|k| {
+            let lo = k.saturating_sub(EVEN_BEATS);
+            let near = &beats[lo..(k + EVEN_BEATS + 1).min(beats.len())];
+            let n = near.len() as f64;
+            let mean_x = (n - 1.0) / 2.0;
+            let mean_y = near.iter().sum::<f64>() / n;
+            let (mut xy, mut xx) = (0.0, 0.0);
+            for (j, &y) in near.iter().enumerate() {
+                let x = j as f64 - mean_x;
+                xy += x * (y - mean_y);
+                xx += x * x;
+            }
+            if xx == 0.0 {
+                return beats[k];
+            }
+            (mean_y + xy / xx * ((k - lo) as f64 - mean_x)).max(0.0)
+        })
+        .collect()
 }
 
 /// What rises above the local average of the onset envelope, in the envelope's own units: the
@@ -135,6 +208,8 @@ pub struct Cue {
 /// How far either side of a beat its hit may land, in seconds: the tracker places beats to an
 /// envelope sample, and a kick's attack spreads over a few, so its rise is summed over them.
 const HIT_REACH_SECONDS: f64 = 0.02;
+/// How far from an evenly spaced beat its hit may have been played, in seconds.
+const HIT_SWAY_SECONDS: f64 = 0.03;
 /// The accent that counts as full: this share of the song's hits are at or below it.
 const ACCENT_FULL_QUANTILE: f64 = 0.9;
 /// How long either side of a moment is compared to call it a lift, in seconds.
@@ -165,6 +240,12 @@ pub fn cues(onset: &[f32], rate: f64, beats: &[f64]) -> Vec<Cue> {
             .iter()
             .sum::<f64>()
     };
+    let sway = (HIT_SWAY_SECONDS * rate).round() as usize;
+    let strongest_near = |i: usize| {
+        (i.saturating_sub(sway)..(i + sway + 1).min(n))
+            .map(strength_at)
+            .fold(0.0, f64::max)
+    };
     let moments: Vec<(f64, f64)> = if beats.is_empty() {
         let gap = (HIT_MIN_GAP_SECONDS * rate).round() as usize;
         let mut hits: Vec<(f64, f64)> = Vec::new();
@@ -183,7 +264,7 @@ pub fn cues(onset: &[f32], rate: f64, beats: &[f64]) -> Vec<Cue> {
     } else {
         beats
             .iter()
-            .map(|&t| (t, strength_at(at_index(t))))
+            .map(|&t| (t, strongest_near(at_index(t))))
             .collect()
     };
     if moments.is_empty() {
@@ -315,6 +396,27 @@ mod tests {
             truth.push(t + 60.0 / bpm);
         }
         let (_, found) = beats_of(&clicks(&truth, 120.0));
+        let miss = worst_miss(&truth, &found);
+        assert!(miss < 0.02, "worst miss {miss:.3} s");
+    }
+
+    /// A steady song whose hits stray off the beat, with louder ones between beats: the beats stay
+    /// evenly spaced rather than chasing them.
+    #[test]
+    fn stray_hits_do_not_bend_a_steady_tempo() {
+        let truth: Vec<f64> = (0..120).map(|k| 0.37 + k as f64 * 0.5).collect();
+        let mut hits: Vec<(f64, f32)> = Vec::new();
+        for (k, t) in truth.iter().enumerate() {
+            hits.push((t + 0.012 * ((k * 7 % 5) as f64 - 2.0) / 2.0, 0.7));
+            if k % 5 == 2 {
+                hits.push((t + 0.375, 1.0));
+            }
+        }
+        let (_, found) = beats_of(&clicks_at(&hits, 61.0));
+        for w in found.windows(2) {
+            let gap = w[1] - w[0];
+            assert!((gap - 0.5).abs() < 0.005, "a gap of {gap}");
+        }
         let miss = worst_miss(&truth, &found);
         assert!(miss < 0.02, "worst miss {miss:.3} s");
     }

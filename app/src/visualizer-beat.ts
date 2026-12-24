@@ -46,7 +46,7 @@ const REST_RATE = 0.3;
 const LONG_STEP_S = 0.9;
 /** How fast the beat clock comes into phase, in seconds, and the most that may change its pace. */
 const PHASE_EASE_S = 0.25;
-const PHASE_MAX_PULL = 0.5;
+const PHASE_MAX_PULL = 0.2;
 /** The song's place hasn't moved by [`MOVED_S`] for this long: it is paused. */
 const PAUSED_S = 0.25;
 const MOVED_S = 0.05;

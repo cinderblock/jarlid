@@ -214,8 +214,17 @@ impl TempoTracker {
         self.result
     }
 
-    /// Feed interleaved samples. Must be every sample, in order.
+    /// Feed interleaved samples. Must be every sample, in order, in pieces of any size: a whole
+    /// song at once is read all through, the same as when it streams in.
     pub fn push(&mut self, samples: &[i16]) {
+        // Whole hops, so a piece never crosses more than one analysis.
+        let piece = (ANALYSE_EVERY * self.envelope_rate).ceil() as usize * self.hop * self.channels;
+        for piece in samples.chunks(piece) {
+            self.push_piece(piece);
+        }
+    }
+
+    fn push_piece(&mut self, samples: &[i16]) {
         for &sample in samples {
             self.frame_sum += sample as f32;
             self.frame_have += 1;
@@ -554,6 +563,18 @@ mod tests {
                 found.bpm
             );
         }
+    }
+
+    /// The lyric editor and the visualizer push a whole decoded song at once. It has to be read
+    /// all through, not judged on its last window: here 40 s at 128 BPM, then 25 s at 90.
+    #[test]
+    fn a_whole_song_at_once_is_read_all_through() {
+        let mut pcm = click_track(128.0, 40.0, 16_000, 1, 1.0);
+        pcm.extend(click_track(90.0, 25.0, 16_000, 1, 1.0));
+        let mut tracker = TempoTracker::new(16_000, 1);
+        tracker.push(&pcm);
+        let found = tracker.tempo().expect("a tempo").bpm;
+        assert!((found - 128.0).abs() < 2.0, "read as {found:.1}");
     }
 
     /// Silence has no tempo. Reporting one would put a confident number under every track that
