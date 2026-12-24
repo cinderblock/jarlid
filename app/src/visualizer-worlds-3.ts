@@ -47,7 +47,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
     let x_u = clamp(p.x * 0.36 + 0.5, 0.0, 1.0);
     // Mirrored past 1 rather than wrapped, so the band (and the crest) has no seam.
     let b_x = x_u * 0.85 + depth * 0.25;
-    let b_wave = band_at(1.0 - abs(1.0 - b_x));
+    let b_wave = band_fold(b_x);
     let w_id = fi - floor(roll);
     let swell =
       sin(p.x * (3.2 + depth * 3.5) + t * (1.2 + depth * 0.8) + w_id * 1.3) * (0.045 + 0.045 * bass) +
@@ -111,7 +111,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
       let d_curve = abs(r - abs(target_r));
       let line = exp(-d_curve * 155.0) * (0.72 + 0.95 * b_l + 0.4 * pulse + 1.3 * lit);
       let halo = exp(-d_curve * 32.0) * (0.12 + 0.22 * treb);
-      let c_g = pal(wp.palette, wp.hueOffset + fl * 0.22 + fb * 0.12 + ang / TAU * 0.3);
+      let c_g = pal(wp.palette, wp.hueOffset + fl * 0.22 + fb * 0.12 + abs(ang) / PI * 0.3);
       col += c_g * (line + halo) * 0.65;
     }
   }
@@ -321,7 +321,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let deg_ticks = exp(-abs(r - (max_r - 0.03)) * 55.0) * exp(-abs(fract(ang / TAU * 36.0) - 0.5) * 35.0) * 0.45;
   col += c_hud * (rings + outer_ring + cross_l + deg_ticks);
 
-  let b_ang = band_at(fract((ang + PI) / TAU));
+  let b_ang = band_round(ang);
   let r_spec = max_r + 0.02 + b_ang * 0.14;
   let spec_bar = smoothstep(max_r + 0.01, max_r + 0.025, r) * smoothstep(r_spec + 0.008, r_spec - 0.008, r);
   col += pal(wp.palette, wp.hueOffset + 0.35 + b_ang * 0.4) * spec_bar * (0.65 + 0.85 * b_ang);
@@ -370,7 +370,7 @@ fn sd_audio_torus(p_in: vec3f, cs: vec4f, t: f32, bass: f32, pulse: f32, variant
   let minor_r = 0.32 + 0.05 * sin(u_ang * 6.0 + t * 2.0) * (0.5 + bass);
   let q = vec2f(length(p.xz) - major_r, p.y);
   let v_ang = atan2(q.y, q.x);
-  let b_t = band_at(fract((u_ang + PI) / TAU));
+  let b_t = band_round(u_ang);
 
   let twist = 3.0 + floor(variant * 5.0);
   let groove = sin(v_ang * 8.0 + u_ang * twist - t * 3.0) * (0.022 + 0.05 * b_t);
@@ -433,7 +433,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
         beat_line((v_a + u_a * 2.0) / TAU * 8.0 - u.beat.y, 32.0)
       );
       // A light runs round the ring, a quarter lap per beat.
-      let runner = exp(-fmod1(u.beat.y * 0.25 - u_a / TAU, 1.0) * 9.0) * (0.3 + 0.9 * u.slow.z);
+      let runner = comet(u.beat.y * 0.25 - u_a / TAU, 9.0) * (0.3 + 0.9 * u.slow.z);
 
       let c_surf = pal_at(pl, wp.hueOffset + b_t * 0.5 + fres * 0.45);
       let c_grid = pal_at(pl, wp.hueOffset + 0.55 + u_a / TAU);
@@ -599,7 +599,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
 
   let cell_h = hash21(cid * 1.93 + 7.1);
   let rad_c = length(cid - vec2f(t * 0.14, -t * 0.1));
-  let b_tile = band_at(fract(rad_c * 0.16 + cell_h * 0.25));
+  let b_tile = band_fold(rad_c * 0.16 + cell_h * 0.25);
 
   let ang = atan2(m.y, m.x);
   let r = length(m);

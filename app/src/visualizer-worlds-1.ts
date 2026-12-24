@@ -145,7 +145,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     }
 
     let d_wall = wall_r - r;
-    let band_v = band_at(fract(abs(ang) / PI + q.z * 0.04));
+    let band_v = band_fold(abs(ang) / PI + q.z * 0.04);
     // A rib passes the edge of the picture (about 1 ahead of the eye) on each beat; every
     // fourth is a bright one.
     let rib_z = (q.z - 1.0) * 0.65;
@@ -271,7 +271,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let pk_tick = exp(-abs(r - r_peak) * 180.0) * in_ang * (0.75 + 0.9 * pk);
   col += (bar_col + vec3f(0.45)) * pk_tick;
 
-  let w_samp = wave_at_f(fract((ang + PI) / TAU));
+  let w_samp = wave_ring((ang + PI) / TAU);
   let r_scope = r0 * 0.62 + w_samp * 0.045 * (0.6 + bass);
   let scope_line = exp(-abs(r - r_scope) * 140.0) * (0.7 + 0.8 * u.dynamics.x + 0.5 * pulse);
   col += pal(wp.palette, wp.hueOffset + 0.5 + u_ang * 0.3) * scope_line;
@@ -569,7 +569,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let fil_cross = exp(-trap_cross * (24.0 - 4.0 * treb)) * (0.45 + 0.75 * treb);
   let jewel = exp(-trap_pt * 8.5) * (0.35 + 0.75 * mid);
 
-  let b_esc = band_at(fract(esc * 0.06));
+  let b_esc = band_fold(esc * 0.06);
   let edge_glow = select(0.0, smoothstep(5.0, 26.0, esc) * (0.4 + 0.85 * b_esc), esc > 0.0);
 
   // Light flows out through the fractal's contours, a band per beat.

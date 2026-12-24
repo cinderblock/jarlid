@@ -26,7 +26,7 @@ struct U {
   audio: vec4f,
   // [12..15] x = level, y = low, z = pulse, w = centroid
   dynamics: vec4f,
-  // [16..19] x = energyClock, y = bassClock, z = waveHue, w = beatPhase
+  // [16..19] x = energyClock, y = bassClock, z = waveHue (0..20, then over: only use it times a multiple of 0.05), w = beatPhase
   clocks: vec4f,
   // [20..23] x = zoom, y = rot, z = warp, w = warpFreq
   warp0: vec4f,
@@ -177,11 +177,38 @@ fn peak_at(x: f32) -> f32 {
   return mix(peaks[i], peaks[j], fract(f));
 }
 
+// The band at x for an x that runs on without end: up through the bands and back down again.
+// (Wrapping with fract instead jumps from the highest band to the lowest: a hard edge.)
+fn band_fold(x: f32) -> f32 {
+  return band_at(1.0 - abs(1.0 - fmod1(x, 2.0)));
+}
+
+// The band for an angle (-PI..PI, as atan2 gives): bass at 0, treble at the far side, the same
+// both ways round, so the circle closes without a seam.
+fn band_round(ang: f32) -> f32 {
+  return band_at(abs(ang) / PI);
+}
+
 fn wave_at_f(x: f32) -> f32 {
   let f = clamp(x, 0.0, 1.0) * f32(N_WAVE - 1);
   let i = i32(floor(f));
   let j = min(i + 1, N_WAVE - 1);
   return mix(wave[i], wave[j], fract(f));
+}
+
+// The waveform bent into a ring: x goes once round per 1. Its last stretch eases into its start,
+// so the ends meet.
+fn wave_ring(x: f32) -> f32 {
+  let f = fract(x);
+  if (f < 0.85) { return wave_at_f(f); }
+  return mix(wave_at_f(f), wave_at_f(1.0 - f), smoothstep(0.85, 1.0, f));
+}
+
+// A light with a tail, running along x: brightest where x is a whole number, dying away behind
+// it, with a short rise ahead rather than a hard edge.
+fn comet(x: f32, sharp: f32) -> f32 {
+  let f = fract(x);
+  return exp(-f * sharp) * smoothstep(0.0, 0.04, f);
 }
 
 fn sd_seg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
@@ -226,38 +253,38 @@ fn hue_rot(c: vec3f, a: f32) -> vec3f {
   return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
 }
 
-/** A palette's four cosine coefficients, for a loop to look up once and evaluate many times. */
+/** A palette's three cosine coefficients, for a loop to look up once and evaluate many times.
+ *  Every channel goes round exactly once per 1 of t, so a palette is a closed loop: a hue that
+ *  wraps (an angle, a clock starting over) shows no seam. */
 struct Pal {
   a: vec3f,
   b: vec3f,
-  c: vec3f,
   d: vec3f,
 };
 
 fn pal_of(id: i32) -> Pal {
   var a = vec3f(0.5);
   var b = vec3f(0.5);
-  var c = vec3f(1.0);
   var d = vec3f(0.0, 0.33, 0.67);
   switch (id) {
-    case 0: { a = vec3f(0.42, 0.35, 0.55); b = vec3f(0.52, 0.48, 0.45); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.55, 0.10, 0.30); }
-    case 1: { a = vec3f(0.58, 0.32, 0.14); b = vec3f(0.46, 0.38, 0.28); c = vec3f(1.0, 0.9, 0.8); d = vec3f(0.00, 0.12, 0.28); }
-    case 2: { a = vec3f(0.14, 0.48, 0.52); b = vec3f(0.24, 0.48, 0.46); c = vec3f(1.0, 1.0, 0.8); d = vec3f(0.62, 0.18, 0.08); }
-    case 3: { a = vec3f(0.56, 0.42, 0.56); b = vec3f(0.44, 0.40, 0.44); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.02, 0.25, 0.45); }
-    case 4: { a = vec3f(0.24, 0.54, 0.26); b = vec3f(0.38, 0.46, 0.34); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.22, 0.04, 0.45); }
-    case 5: { a = vec3f(0.52, 0.50, 0.56); b = vec3f(0.48, 0.46, 0.44); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.00, 0.33, 0.67); }
-    case 6: { a = vec3f(0.38, 0.22, 0.62); b = vec3f(0.46, 0.34, 0.42); c = vec3f(1.0, 1.0, 0.8); d = vec3f(0.75, 0.52, 0.12); }
-    case 7: { a = vec3f(0.48, 0.42, 0.38); b = vec3f(0.48, 0.40, 0.46); c = vec3f(1.0, 0.9, 1.0); d = vec3f(0.08, 0.24, 0.56); }
-    case 8: { a = vec3f(0.26, 0.52, 0.58); b = vec3f(0.36, 0.44, 0.42); c = vec3f(1.0, 0.9, 1.0); d = vec3f(0.68, 0.20, 0.05); }
-    case 9: { a = vec3f(0.56, 0.18, 0.26); b = vec3f(0.48, 0.32, 0.34); c = vec3f(1.0, 1.0, 0.9); d = vec3f(0.00, 0.18, 0.32); }
-    case 10: { a = vec3f(0.52, 0.32, 0.54); b = vec3f(0.48, 0.46, 0.46); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.88, 0.22, 0.42); }
-    default: { a = vec3f(0.54, 0.48, 0.32); b = vec3f(0.46, 0.46, 0.48); c = vec3f(1.0, 1.0, 1.0); d = vec3f(0.05, 0.18, 0.62); }
+    case 0: { a = vec3f(0.42, 0.35, 0.55); b = vec3f(0.52, 0.48, 0.45); d = vec3f(0.55, 0.10, 0.30); }
+    case 1: { a = vec3f(0.58, 0.32, 0.14); b = vec3f(0.46, 0.38, 0.28); d = vec3f(0.00, 0.12, 0.28); }
+    case 2: { a = vec3f(0.14, 0.48, 0.52); b = vec3f(0.24, 0.48, 0.46); d = vec3f(0.62, 0.18, 0.08); }
+    case 3: { a = vec3f(0.56, 0.42, 0.56); b = vec3f(0.44, 0.40, 0.44); d = vec3f(0.02, 0.25, 0.45); }
+    case 4: { a = vec3f(0.24, 0.54, 0.26); b = vec3f(0.38, 0.46, 0.34); d = vec3f(0.22, 0.04, 0.45); }
+    case 5: { a = vec3f(0.52, 0.50, 0.56); b = vec3f(0.48, 0.46, 0.44); d = vec3f(0.00, 0.33, 0.67); }
+    case 6: { a = vec3f(0.38, 0.22, 0.62); b = vec3f(0.46, 0.34, 0.42); d = vec3f(0.75, 0.52, 0.12); }
+    case 7: { a = vec3f(0.48, 0.42, 0.38); b = vec3f(0.48, 0.40, 0.46); d = vec3f(0.08, 0.24, 0.56); }
+    case 8: { a = vec3f(0.26, 0.52, 0.58); b = vec3f(0.36, 0.44, 0.42); d = vec3f(0.68, 0.20, 0.05); }
+    case 9: { a = vec3f(0.56, 0.18, 0.26); b = vec3f(0.48, 0.32, 0.34); d = vec3f(0.00, 0.18, 0.32); }
+    case 10: { a = vec3f(0.52, 0.32, 0.54); b = vec3f(0.48, 0.46, 0.46); d = vec3f(0.88, 0.22, 0.42); }
+    default: { a = vec3f(0.54, 0.48, 0.32); b = vec3f(0.46, 0.46, 0.48); d = vec3f(0.05, 0.18, 0.62); }
   }
-  return Pal(a, b, c, d);
+  return Pal(a, b, d);
 }
 
 fn pal_at(q: Pal, t: f32) -> vec3f {
-  return max(q.a + q.b * cos(TAU * (q.c * t + q.d)), vec3f(0.0));
+  return max(q.a + q.b * cos(TAU * (t + q.d)), vec3f(0.0));
 }
 
 fn pal(id: i32, t: f32) -> vec3f {
@@ -370,29 +397,29 @@ fn emit_point(i: i32) -> vec2f {
   let time = u.res_time.z;
   let aspect = res.x / max(res.y, 1.0);
   let k = clamp(i, 0, N_WAVE - 1);
-  let j = ((i % N_WAVE) + N_WAVE) % N_WAVE;
   let f = f32(i) / f32(N_WAVE);
   let size = u.emit.y;
   let mode = i32(round(u.emit.x));
   let b = band_at(abs(f * 2.0 - 1.0));
-  let w = wave[j];
+  // The open curves' own end points, and the closed ones' waveform bent into a ring.
+  let open_w = wave[k];
+  let w = wave_ring(f);
 
   if (mode == 0) {
     let x = (f32(k) / f32(N_WAVE - 1) - 0.5) * 0.92 * aspect;
-    return vec2f(x, w * 0.22 * size);
+    return vec2f(x, open_w * 0.22 * size);
   }
   if (mode == 1) {
     let r = (0.24 + b * 0.12 + w * 0.065) * size;
     return rot2(vec2f(r, 0.0), f * TAU + time * 0.35);
   }
   if (mode == 2) {
-    let r = (0.04 + 0.38 * f32(k) / f32(N_WAVE - 1) + w * 0.055) * size;
+    let r = (0.04 + 0.38 * f32(k) / f32(N_WAVE - 1) + open_w * 0.055) * size;
     return rot2(vec2f(r, 0.0), f * TAU * 2.0 - time * 0.45);
   }
   if (mode == 3) {
-    let j2 = (j + N_WAVE / 4) % N_WAVE;
-    let lx = sin(f * TAU * 3.0 + time * 0.7) * 0.28 + wave[j] * 0.14;
-    let ly = cos(f * TAU * 2.0 - time * 0.5) * 0.28 + wave[j2] * 0.14;
+    let lx = sin(f * TAU * 3.0 + time * 0.7) * 0.28 + w * 0.14;
+    let ly = cos(f * TAU * 2.0 - time * 0.5) * 0.28 + wave_ring(f + 0.25) * 0.14;
     return rot2(vec2f(lx, ly) * size, time * 0.25);
   }
   if (mode == 4) {
@@ -430,7 +457,8 @@ fn wave_fs(inp: WaveOut) -> @location(0) vec4f {
   let edge = pow(max(1.0 - inp.side * inp.side, 0.0), 1.8);
   let bright = (0.35 + 0.85 * u.dynamics.x + 0.65 * u.dynamics.z) * edge * clamp(u.layers.x * 1.25, 0.0, 1.0);
   let pal_id = i32(round(u.world0.y));
-  let col = pal(pal_id, u.clocks.z + inp.along * 0.65) * bright;
+  // There and back along the curve, so a closed one meets itself in the same colour.
+  let col = pal(pal_id, u.clocks.z + abs(inp.along * 2.0 - 1.0) * 0.65) * bright;
   return vec4f(col, 1.0);
 }
 

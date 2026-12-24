@@ -38,7 +38,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   let ry1 = sin(r_phase) * amp;
   let ry2 = -ry1;
   let rz = abs(cos(r_phase));
-  let b_rung = band_at(fract(abs(rx * 0.35 + 0.5)));
+  let b_rung = band_fold(rx * 0.35 + 0.5);
 
   let d_rung = sd_seg(p, vec2f(rx, ry1), vec2f(rx, ry2));
   let rung_thick = 115.0 - 30.0 * b_rung;
@@ -356,7 +356,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
     for (var r_i = 0; r_i < 5; r_i++) {
       let fr = (f32(r_i) - 2.0) / 2.0;
-      let b_ray = band_at(fract(fe * 0.33 + f32(r_i) * 0.18));
+      let b_ray = band_fold(fe * 0.33 + f32(r_i) * 0.18);
       let ang = base_angs[e] + sweep + fr * fan_spread * (1.0 + 0.35 * sin(t * 1.7 + fe));
       let beam = laser_beam(p, origin, ang, 0.016 + 0.01 * treb);
       let c_ray = pal(wp.palette, wp.hueOffset + fe * 0.28 + f32(r_i) * 0.11);
@@ -468,8 +468,8 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let segs_here = select(-1, segs, max(abs(pc.x), abs(pc.y)) < reach);
   for (var i = 0; i <= segs_here; i++) {
     let f = f32(i) / f32(segs);
-    let w1 = wave_at_f(f);
-    let w2 = wave_at_f(fract(f + 0.25));
+    let w1 = wave_ring(f);
+    let w2 = wave_ring(f + 0.25);
     let pt = vec2f(px.x * 0.72 + w1 * 0.34, py.y * 0.72 + w2 * 0.34) * scale;
     px = vec2f(px.x * step_x.y + px.y * step_x.x, px.y * step_x.y - px.x * step_x.x);
     py = vec2f(py.x * step_y.y + py.y * step_y.x, py.y * step_y.y - py.x * step_y.x);
@@ -490,7 +490,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
   let wy = wave_at_f(wx) * (0.22 + 0.12 * bass);
   let h_trace = exp(-abs(p.y - wy) * 150.0) * smoothstep(1.15, 0.95, abs(p.x)) * (0.65 + 0.6 * treb);
   // The trace is redrawn left to right once per beat, as if the beat triggered the sweep.
-  let swept = exp(-fract(u.beat.y - (p.x + 1.15) / 2.3) * 2.6);
+  let swept = comet(u.beat.y - (p.x + 1.15) / 2.3, 2.6);
   col += pal(wp.palette, wp.hueOffset + 0.68) * h_trace * (0.35 + 1.5 * swept);
 
   let scan = 0.88 + 0.12 * sin(p.y * u.view.y * 0.75);
@@ -513,8 +513,7 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   var col = vec3f(0.0);
 
-  let u_limb = fract((ang + PI) / TAU);
-  let b_limb = band_at(abs(u_limb * 2.0 - 1.0));
+  let b_limb = band_round(ang);
   let ray_noise =
     fbm2(vec2f(cos(ang) * 3.5 + t * 0.22, sin(ang) * 3.5 - t * 0.18)) * 0.7 +
     fbm2(vec2f(cos(ang) * 8.0 - t * 0.4, sin(ang) * 8.0 + t * 0.35)) * 0.3;

@@ -83,6 +83,9 @@ const FEEDBACK_FORMAT: GPUTextureFormat = "rgba16float";
 const FEEDBACK_MAX_PX = 1280 * 720;
 /** The steady clock starts over here, to keep it exact in the shader's 32-bit floats. */
 const STEADY_WRAP_S = 240;
+/** The hue clock starts over here. Worlds use it times 0.2, 0.25, and 0.4, so it wraps where each
+ *  of those is a whole number of turns: wrapping at 1 snapped the whole picture to a new colour. */
+const HUE_WRAP = 20;
 
 const ADD_BLEND: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
 
@@ -650,7 +653,7 @@ export class VisualizerView {
     const centroid = weightSum > 1e-4 ? weightedIdx / weightSum : 0.35;
 
     // Audio-reactive phase clocks: surge on beats and bass, drift calmly in quiet passages
-    this.waveHue = (this.waveHue + dt * (0.04 + 0.35 * pulse + 0.08 * centroid)) % 1;
+    this.waveHue = (this.waveHue + dt * (0.04 + 0.35 * pulse + 0.08 * centroid)) % HUE_WRAP;
     this.energyClock += dt * (0.45 + 1.15 * level + 0.85 * pulse);
     this.bassClock += dt * (0.35 + 1.35 * bass + 1.45 * pulse);
     this.beatPhase += dt * (0.3 + 2.0 * pulse);
