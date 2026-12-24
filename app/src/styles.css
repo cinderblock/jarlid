@@ -340,9 +340,10 @@ body {
   background: rgba(var(--wash), 0.04);
   transition: opacity 0.25s ease;
 }
-/* No cover for this song: the empty frame, without the browser's alt text written in it. */
+/* No cover for this song: the empty frame, without the browser's alt text and broken-image
+   icon in it. The clear `content` is what keeps the icon out. */
 #art:not([src]) {
-  color: transparent;
+  content: linear-gradient(transparent, transparent);
 }
 
 /* The full column, not the width of its text: `.stage` centres its children, so
@@ -1383,6 +1384,11 @@ body.remote #remote-vol-wrap {
   cursor: pointer;
   box-shadow: 0 6px 16px var(--sh-soft);
 }
+/* A song with no cover: an empty frame. Opaque, because the covers on the strip overlap. */
+.hist-item:not([src]) {
+  content: linear-gradient(transparent, transparent);
+  background: linear-gradient(rgba(var(--wash), 0.1) 0 0), var(--bg);
+}
 /* The song that just ended, flying from the big art down into the strip. Placed, sized and
    tilted by the Web Animations API in main.ts (flyArtTo); this is only what never changes. */
 .art-flight {
@@ -1693,6 +1699,10 @@ body.remote #remote-vol-wrap {
   border-radius: 12px;
   object-fit: cover;
   flex: 0 0 auto;
+}
+#hm-art:not([src]) {
+  content: linear-gradient(transparent, transparent);
+  background: rgba(var(--wash), 0.06);
 }
 .hm-info {
   min-width: 0;

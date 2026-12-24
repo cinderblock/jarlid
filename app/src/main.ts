@@ -700,13 +700,12 @@ async function onNowPlaying(np: NowPlaying) {
   sourceEl.hidden = !np.sourceStation;
   setThumbs(np.thumbUp, np.thumbDown);
 
-  setArt(np.art || np.artFallback, np.artFallback);
-
   // Key on title+artist only. Album flickers empty when Pandora collapses the
   // now-playing view during a long pause; including it would churn the key and
   // wipe the lyrics until the next song.
   const key = `${np.title}|${np.artist}`;
-  if (key !== currentKey) {
+  const newSong = key !== currentKey;
+  if (newSong) {
     const prevKey = currentKey;
     currentKey = key;
     syncedLines = null;
@@ -727,8 +726,15 @@ async function onNowPlaying(np: NowPlaying) {
     pushHistory(np, prevKey);
     // Keep the saved index fresh for the history's card, out of the way of the song starting.
     setTimeout(() => void refreshSavedIndex(), 3000);
-    await loadLyrics(np);
   }
+
+  // After the history, which flies the last song's cover out of the art. Pandora has no cover
+  // for some songs, and one of those must not keep showing the last song's.
+  const art = np.art || np.artFallback;
+  if (art) setArt(art, np.artFallback);
+  else clearArt();
+
+  if (newSong) await loadLyrics(np);
 }
 
 // Wait briefly for the NEW track's duration before looking up lyrics — the
@@ -892,7 +898,8 @@ hmUp.addEventListener("click", () => void rateCard("up"));
 hmDown.addEventListener("click", () => void rateCard("down"));
 
 function openHistModal(h: HistItem) {
-  hmArt.src = h.art;
+  if (h.art) hmArt.src = h.art;
+  else hmArt.removeAttribute("src");
   hmTitle.textContent = h.title;
   hmArtist.textContent = h.artist;
   hmAlbum.textContent = h.album || "";
@@ -976,7 +983,7 @@ function attachTip(el: HTMLElement, text: () => string) {
  *
  * True from the start: the newest entry is the last song of the last session, and the first
  * track this session either is that song resumed, or replaces it and puts it on the strip.
- * False only after a track that could not be recorded (no art or no title), when the newest
+ * False only after a track that could not be recorded (no title), when the newest
  * entry is no longer the one playing and belongs on the strip after all.
  */
 let topIsPlaying = true;
@@ -990,7 +997,8 @@ function cover(h: HistItem) {
   // Off the strip until the layout places it.
   wrap.className = "hist-wrap off";
   const img = new Image();
-  img.src = h.art;
+  // Without a cover it is an empty frame, which can still be pointed at and opened.
+  if (h.art) img.src = h.art;
   img.className = "hist-item";
   img.loading = "lazy";
   img.addEventListener("click", () => openHistModal(h));
@@ -1227,7 +1235,7 @@ window.addEventListener(RECENTS_ORDER_CHANGED, () => renderHistory());
 function pushHistory(np: NowPlaying, prevKey: string) {
   const outgoing = topIsPlaying ? history[0] : undefined;
   const art = np.artFallback || np.art;
-  if (!art || !np.title) {
+  if (!np.title) {
     // Not recorded, so the newest entry is no longer the song playing: it joins the strip.
     if (outgoing) {
       topIsPlaying = false;
@@ -1335,7 +1343,7 @@ const scalePx = (value: string, by: number) =>
  */
 function flyArtTo(wrap: HTMLElement) {
   const from = artEl.getBoundingClientRect();
-  if (!artEl.currentSrc || from.width === 0) return;
+  if (!artEl.hasAttribute("src") || !artEl.currentSrc || from.width === 0) return;
   const img = wrap.firstElementChild as HTMLElement;
   const artStyle = getComputedStyle(artEl);
   const coverStyle = getComputedStyle(img);
