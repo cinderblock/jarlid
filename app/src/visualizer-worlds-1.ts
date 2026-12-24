@@ -110,17 +110,20 @@ fn tunnel_path(z: f32) -> vec2f {
 fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
   // One rib (they are 1 / 0.65 apart) flies past per beat.
   let bz = u.beat.y / 0.65;
-  let t = u.clocks.x * wp.speed;
-  let bass = u.audio.x;
   let treb = u.audio.w;
-  let pulse = u.dynamics.z;
+  // The flash, with a short rise, so a hit glows up rather than switching on.
+  let pulse = u.view.w;
+  // The roll keeps its own steady time: whole turns of the steady clock, so it never jumps.
+  let turn = u.slow.w * TAU / 240.0;
+  // The walls breathe in time, widest on each beat, as deep as the song is loud.
+  let swell = (0.5 + 0.5 * cos(fract(u.beat.y) * TAU)) * u.slow.y;
 
   let ro = vec3f(tunnel_path(bz), bz);
   let look_at = vec3f(tunnel_path(bz + 2.4), bz + 2.4);
   let fwd = normalize(look_at - ro);
   let right = normalize(cross(vec3f(0.0, 1.0, 0.0), fwd));
   let up = cross(fwd, right);
-  let p = rot2(p_in, sin(t * 0.32) * 0.55 + u.clocks.y * 0.15);
+  let p = rot2(p_in, sin(turn * round(15.0 * wp.speed)) * 0.55 + turn * round(7.0 * wp.speed));
   let rd = normalize(fwd * 1.15 + right * p.x + up * p.y);
 
   var acc = vec3f(0.0);
@@ -134,7 +137,7 @@ fn eval_world(p_in: vec2f, wp: WorldParams) -> vec3f {
     let ang = atan2(rel.y, rel.x);
     let r = length(rel);
 
-    var wall_r = 1.45 + 0.14 * sin(q.z * 0.65) + 0.12 * bass;
+    var wall_r = 1.45 + 0.14 * sin(q.z * 0.65) + 0.12 * swell;
     if (wp.variant < 0.4) {
       let fa = abs(fmod1(ang + PI + q.z * 0.12, sec) - 0.5 * sec);
       wall_r = wall_r / max(cos(fa), 0.55);

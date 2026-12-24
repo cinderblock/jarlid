@@ -86,6 +86,8 @@ const STEADY_WRAP_S = 240;
 /** The hue clock starts over here. Worlds use it times 0.2, 0.25, and 0.4, so it wraps where each
  *  of those is a whole number of turns: wrapping at 1 snapped the whole picture to a new colour. */
 const HUE_WRAP = 20;
+/** How fast the soft pulse rises to a hit, in seconds. */
+const SOFT_RISE_S = 0.03;
 
 const ADD_BLEND: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
 
@@ -307,6 +309,8 @@ export class VisualizerView {
   private energyClock = Math.random() * 10;
   private bassClock = Math.random() * 10;
   private beatPhase = 0;
+  /** The pulse, rising over [`SOFT_RISE_S`] instead of in one frame. */
+  private softPulse = 0;
   /** The spectral centroid and level, eased over seconds: for a picture that should follow the
    *  music's register and loudness without twitching on every note. */
   private slowCentroid = 0.3;
@@ -650,6 +654,8 @@ export class VisualizerView {
     const playing = beatBlock[0] > 0.5 || level > 0.01;
     const beat = this.beats.step(beatBlock, latest[BANDS + 2], time, playing);
     const pulse = beat.pulse;
+    this.softPulse =
+      pulse > this.softPulse ? this.softPulse + (pulse - this.softPulse) * (1 - Math.exp(-dt / SOFT_RISE_S)) : pulse;
     const centroid = weightSum > 1e-4 ? weightedIdx / weightSum : 0.35;
 
     // Audio-reactive phase clocks: surge on beats and bass, drift calmly in quiet passages
@@ -704,7 +710,7 @@ export class VisualizerView {
       // [44..47] slow
       this.slowCentroid, this.slowLevel, beat.hit, time % STEADY_WRAP_S,
       // [48..51] view
-      w, h, sw / w, 0,
+      w, h, sw / w, this.softPulse,
       // [52..55] beat
       ...beat.beat,
     ]);

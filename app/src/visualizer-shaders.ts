@@ -44,7 +44,8 @@ struct U {
   // the last beat hit (0..1; 0 when nothing plays), w = a steady clock in seconds that the music
   // never touches, starting over every 240: use it in cycles that divide 240
   slow: vec4f,
-  // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res), w = unused
+  // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res),
+  // w = pulse with a short rise (~30 ms) instead of a jump
   view: vec4f,
   // [52..55] The song's beats, known ahead (visualizer-beat.ts): x = the way to the next beat
   // (0 on a beat, rising to 1), y = the beat clock: a whole number on every beat, never jumping
