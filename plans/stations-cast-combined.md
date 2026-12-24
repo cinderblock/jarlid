@@ -102,7 +102,7 @@ station. Only then can Jarlid start any station rather than only preset ones.
 
 ## Probe results (2026-09-19, WiiM Pro Plus "Tom Sawyer Labs - Warehouse", fw Linkplay.4.8.827634)
 
-Device found by SSDP at 10.255.14.34; PlayQueue control URL `/upnp/control/PlayQueue1`,
+Device found by SSDP at 10.20.14.34; PlayQueue control URL `/upnp/control/PlayQueue1`,
 SCPD `/upnp/PlayQueueSCPD.xml` (35 actions; the full list is in the SCPD, also `SetRating(Source,
 TrackID, Rating)` — Pandora thumbs through the speaker — and `GetUserInfo("Pandora2", 0)`,
 which returns the device's live Pandora session incl. an access token).

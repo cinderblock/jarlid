@@ -41,7 +41,7 @@ Windows does record a reset of the Intel GPU engine within a minute of each of t
 Application log (LiveKernelEvent 141,
 `LKD_0x141_Tdr:C_IMAGE_igdkmd64.sys_GEN9CFL_DX10_PAGEFAULT`, driver 31.0.101.2145). The same
 resets go back to at least 2026-10-12, before there was a visualizer, so it isn't the only trigger.
-The machine (noook) also had blue screens with memory-corruption codes in that time, very likely
+That machine also had blue screens with memory-corruption codes in that time, very likely
 from a buggy USBip driver since replaced (2026-11-24). The resets went on after it.
 
 Reproduce: run the app with the visualizer showing for a few hours, then look in that folder

@@ -80,7 +80,7 @@ their tour dates, ideally filtered to near me, or nearest to me.
 - [x] README.
 - [x] Gemini review of the copy and UX (2026-12-19). Wording fixed throughout, "calls" everywhere
   as JamBase says it, the panel covers the artist line, and its buttons fit one row. Not released yet.
-- [x] Windows location: answered in 0.24 s on noook, 2026-12-18
+- [x] Windows location: answered in 0.24 s on the development machine, 2026-12-18
   (`cargo test windows_says_where_we_are -- --ignored --nocapture`).
 - [x] Released in v1.32.0 (2026-12-18).
 - [x] Whole tour from JamBase written, with tests against its published API spec.

@@ -8,7 +8,7 @@ song, Jarlid should notice and offer to fix them from what the speech engine hea
 
 ## Environment / context
 
-- Example: Nightcore — Listen To Your Heart, played 2026-12-07 11:51–11:54 AM PST on noook.
+- Example: Nightcore — Listen To Your Heart, played 2026-12-07 11:51–11:54 AM PST on the development machine.
   LRCLIB record id 4181826 (album "Welcome to the Club", duration 183 s), cached at
   `%LOCALAPPDATA%\com.camer.pandora-desktop\lyrics\35414a48b285b7b7.json`; heard words at
   `lyrics-heard\35414a48b285b7b7.json` (engine 0.2.0, 135 words).
@@ -64,7 +64,7 @@ song, Jarlid should notice and offer to fix them from what the speech engine hea
   43.6 → 35.8; verse 2 80.8 → 97.4; second chorus 103.8 → 119.2. Not a constant offset or
   scale: a different arrangement. The LRC's last line is at 215 s on a 183.5 s track.
 - Corpus check (`cargo run --release -p autosync --example disagree -- <cache dir>`), 375
-  songs on noook: 6 flagged — Nightcore (23/23 off, median 14.8 s), AViVA — Runaway (26/26,
+  songs on the development machine: 6 flagged — Nightcore (23/23 off, median 14.8 s), AViVA — Runaway (26/26,
   69 s), Sam Sparro — Black & Gold (39/39, 35 s), Black Gryph0n — Mask (55/61, 6.4 s),
   Jet — Are You Gonna Be My Girl (12/33, 1.9 s). Highest unflagged median 1.56 s (3/34 off);
   nearly all songs sit at 0.06–0.5 s.

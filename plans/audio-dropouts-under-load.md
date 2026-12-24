@@ -501,12 +501,12 @@ of one CPU in System and WUDFHost threads. None of it is in DPCs.
 
 - **An mDNS loop between this PC and the AT&T gateway on VLAN-7.** 192.168.1.252 is this PC
   (`vEthernet (VLAN-7)`); 192.168.1.254 is the gateway (MAC `10-C4-CA-68-CE-B1`). The gateway
-  multicasts `Noook.local` AAAA (476 in 15 s) and A (72) queries, ~36/s, and this PC answers each
+  multicasts `my-pc.local` AAAA (476 in 15 s) and A (72) queries, ~36/s, and this PC answers each
   one unicast, often twice (793 four-record answers and 102 one-record answers). Together ~70% of
   the UDP captured. Most likely the gateway's device-name discovery never accepts the answer and
   keeps asking.
 - Everything else is ordinary: occasional mDNS from the Mac mini on several VLANs, Cloudflare
-  tunnel traffic (198.41.x.x:7844 from 10.255.0.77), QUIC.
+  tunnel traffic (198.41.x.x:7844 from 10.20.0.77), QUIC.
 - 18 sockets on 5353: Bonjour `mDNSResponder` (14, one per address), ChatGPT (2), Chrome (2).
   No delivery multiplier.
 - **Doesn't add up yet:** ~100 mDNS packets/s cannot explain ~110 ms/s of CPU 0 in vmswitch DPCs
@@ -543,7 +543,7 @@ Bonjour restarted 4:46:24 PM PST.
 **Why the gateway keeps asking: still unknown.** What was checked:
 
 - The gateway is AT&T's (`10-C4-CA` is a Humax OUI; AT&T's BGW320 is Humax-built). It queries
-  only `Noook.local` (no other host on that LAN gets this), with the QU bit, ~30–60/s, and each
+  only `my-pc.local` (no other host on that LAN gets this), with the QU bit, ~30–60/s, and each
   query frame arrives **twice** at the NIC, 1.4 µs apart.
 - **Hypothesis disproven:** that the answers leave out the IPv6 privacy address the PC actually
   uses. Both responders answer with every VLAN-7 address: `…8a10::49` (DHCPv6), `…78f6:…`
@@ -587,12 +587,12 @@ so it was fetched with `Invoke-WebRequest`). Nothing was clicked; "Clear and Res
 touched.
 
 - **The gateway hears the answers.** It lists `00:15:5d:18:7a:05` (the VLAN-7 vNIC) as
-  `192.168.1.252 / Noook`, status on, static, on port Ethernet LAN-2. It lists all four of the
+  `192.168.1.252 / my-pc`, status on, static, on port Ethernet LAN-2. It lists all four of the
   PC's IPv6 addresses (two SLAAC privacy addresses, the DHCPv6 `::49`, and the link-local).
   So it has the name and every address, and keeps asking anyway. The "it never gets an
   answer" theory is **disproven**. What's left is the gateway's own behaviour (firmware).
-- Only two devices are active: Noook (LAN-2) and `e4:38:83:1d:41:cd` with the public address
-  108.65.74.188 on LAN-1 (labelled "Google Chromecast series", but the e4:38:83 prefix is
+- Only two devices are active: this PC (LAN-2) and `e4:38:83:1d:41:cd` with the public address
+  203.0.113.188 on LAN-1 (labelled "Google Chromecast series", but the e4:38:83 prefix is
   Ubiquiti: this is the UniFi gateway in IP passthrough). Six other entries are stale (off
   since October).
 - Lead, not yet checked: each query arrives twice at the PC. With the UniFi gateway on LAN-1
@@ -609,7 +609,7 @@ touched.
 - **The "each query arrives twice" duplicates were not a network loop.** In the 2026-11-10
   captures (`rr.pcapng`, `rr4.pcapng`) every packet from .254 has its own IP ID, sequential
   (delta 1) and microseconds apart, all from MAC `10:c4:ca:68:ce:b1`, TTL 255, no VLAN tag. The
-  gateway sent each AAAA `Noook.local` QU query in back-to-back bursts itself. The UniFi
+  gateway sent each AAAA `my-pc.local` QU query in back-to-back bursts itself. The UniFi
   two-path theory is **disproven**, so the UniFi read (approved) was not needed or done.
 - **DPC trace under real load** (`dpc8.etl`, 60 s from ~4:25 PM PST; CPU 76%, I219-V receiving
   22,768 packets/s, 27.6 MB/s, about 13x the packet rate of the baseline): `vmswitch.sys` was
@@ -744,8 +744,8 @@ since the start.
    Block this PC's answers (firewall rule: inbound UDP 5353 from 192.168.1.254 on
    `vEthernet (VLAN-7)`) as a test, to see whether the gateway backs off when unanswered.
    Side effect: the gateway can't learn the PC's name (cosmetic in its device list). Needs a yes.
-2. ~~Can the user check the gateway's device list?~~ Read 2026-11-13: it knows Noook's name
-   and addresses. Original question: How it shows Noook, and whether
+2. ~~Can the user check the gateway's device list?~~ Read 2026-11-13: it knows this PC's name
+   and addresses. Original question: How it shows this PC, and whether
    it shows the PC twice, would say whether it hears the answers. A third-party dashboard: the
    user looks, or explicitly authorizes a read. (Reachable from this PC now that VLAN-5 is
    disabled.)

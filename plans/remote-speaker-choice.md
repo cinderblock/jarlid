@@ -9,8 +9,8 @@ warehouse WiiM plays don't show.
 
 ## Cause (from `%LOCALAPPDATA%\com.camer.pandora-desktop\logs\jarlid.log`)
 
-- Two renderers answer SSDP: **Warehouse Speakers 🔊** (WiiM, LinkPlay, `10.255.14.34`) and
-  **Warehouse TV 📺** (generic AVTransport, `10.255.11.11`).
+- Two renderers answer SSDP: **Warehouse Speakers 🔊** (WiiM, LinkPlay, `10.20.14.34`) and
+  **Warehouse TV 📺** (generic AVTransport, `10.20.11.11`).
 - `upnp::start` discovered only while it had *no* target. When the WiiM blipped
   (`2026-12-10 18:03:39 [remote] Warehouse Speakers 🔊 unreachable — rediscovering`), the
   rescan found only the TV, took it, and kept it for as long as the TV answered: the WiiM

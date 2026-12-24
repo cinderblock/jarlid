@@ -395,8 +395,8 @@ baseline, needs no approval. **Web-wrapper build continues regardless.**
 ## Round 26 (2026-07-13): v0.6.7 — WiiM not discovered (multi-homed machine)
 - User: WiiM/remote UI not loading, "did you break it?" — NO. upnp.rs unchanged since 0.6.0.
 - Diagnosed with scripts/ssdp_probe.py (per-interface SSDP): this PC has 10 IPv4 interfaces;
-  MediaRenderers answer ONLY on the 10.255.0.77 interface. WiiM Pro Plus confirmed at
-  10.255.14.34 (getStatusEx ssid "WiiM Pro Plus-4ABC", LinkPlay https). Jarlid's SSDP went out
+  MediaRenderers answer ONLY on the 10.20.0.77 interface. WiiM Pro Plus confirmed at
+  10.20.14.34 (getStatusEx ssid "WiiM Pro Plus-4ABC", LinkPlay https). Jarlid's SSDP went out
   the OS default interface only → never reached that VLAN.
 - Fix: ssdp_search() now enumerates all local IPv4 (if-addrs), sends M-SEARCH from each
   (socket2 bind + set_multicast_if_v4) in parallel threads, merges LOCATIONs. Deps added:
