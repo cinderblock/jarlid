@@ -40,7 +40,8 @@ struct U {
   // [40..43] Active world motion: x = speed, y = intensity, z = hueOffset, w = passRole (0 single, +1 incoming, -1 outgoing)
   world1: vec4f,
   // [44..47] x = centroid eased over ~2.5 s, y = level eased over ~1.2 s, z = how hard
-  // the last beat hit (0..1; 0 when nothing plays), w = unused
+  // the last beat hit (0..1; 0 when nothing plays), w = a steady clock in seconds that the music
+  // never touches, starting over every 240: use it in cycles that divide 240
   slow: vec4f,
   // [48..51] xy = canvas res (w, h), z = render scale (worlds' res / canvas res), w = unused
   view: vec4f,

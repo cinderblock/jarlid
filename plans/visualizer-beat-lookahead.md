@@ -82,6 +82,10 @@ hitting on the beat, and no lines running backwards.
   carries its light with it.
 - Worlds that scroll by the beat clock ignore the scene's `speed`: the song sets the pace.
 
+- Radar Sweep's arm no longer follows the beat clock (2026-12-23): the user saw its speed change
+  and said it shouldn't. It turns once every 4 s on a steady clock (`u.slow.w`); only its glow
+  follows the music.
+
 Gotchas: mixing a free clock with the beat count while `known` eased in spun the radar through many
 turns. Killing headless Chrome by its launcher PID leaves its children holding the profile, and
 the next launch then does nothing.

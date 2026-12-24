@@ -80,6 +80,8 @@ const FEEDBACK_FORMAT: GPUTextureFormat = "rgba16float";
 /** The feedback image's most pixels, about 1280 × 720; the present pass scales it to the
  *  canvas while rendering native-resolution procedural worlds and crisp particles on top. */
 const FEEDBACK_MAX_PX = 1280 * 720;
+/** The steady clock starts over here, to keep it exact in the shader's 32-bit floats. */
+const STEADY_WRAP_S = 240;
 
 const ADD_BLEND: GPUBlendComponent = { srcFactor: "one", dstFactor: "one", operation: "add" };
 
@@ -694,7 +696,7 @@ export class VisualizerView {
       // [40..43] world1 (role: 0 steady state, +1 incoming during crossfade)
       wb.speed, wb.intensity, wb.hueOffset, fading ? 1 : 0,
       // [44..47] slow
-      this.slowCentroid, this.slowLevel, beat.hit, 0,
+      this.slowCentroid, this.slowLevel, beat.hit, time % STEADY_WRAP_S,
       // [48..51] view
       w, h, sw / w, 0,
       // [52..55] beat

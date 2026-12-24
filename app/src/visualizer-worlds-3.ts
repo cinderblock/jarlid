@@ -295,8 +295,9 @@ fn eval_world(p: vec2f, wp: WorldParams) -> vec3f {
 
   let r = length(p);
   let ang = atan2(p.y, p.x);
-  // A quarter turn every two beats, so the arm crosses a cross-hair line on every other beat.
-  let sweep_ang = PI * 0.5 - fmod1(u.beat.y, 8.0) * PI * 0.25;
+  // One turn every 4 s, whatever the music does: a radar's arm keeps its speed. The song shows
+  // in how brightly it glows.
+  let sweep_ang = PI * 0.5 - fract(u.slow.w / 4.0) * TAU;
   let delta = fmod1(sweep_ang - ang + TAU * 4.0, TAU);
 
   let c_hud = pal(wp.palette, wp.hueOffset + 0.15);
